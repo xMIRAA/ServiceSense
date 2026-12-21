@@ -1,0 +1,26 @@
+# dependencies
+node_modules/
+
+# secrets and local settings
+.env
+.env.*
+!.env.example
+
+# logs
+*.log
+npm-debug.log*
+
+# build output
+dist/
+build/
+
+# python (AI service)
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# editor / OS
+.vscode/
+.DS_Store
+Thumbs.db
