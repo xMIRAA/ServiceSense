@@ -1,10 +1,12 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('../db');
 const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
+
+// Passwords are hashed with bcrypt inside the database (pgcrypto), because hashing here is
+// too slow for Cloudflare's free plan. Hashes made earlier with bcryptjs still work.
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 router.post('/register', async (req, res) => {
@@ -24,12 +26,11 @@ router.post('/register', async (req, res) => {
   const normalizedEmail = email.trim().toLowerCase();
 
   try {
-    const passwordHash = await bcrypt.hash(password, 10);
     const result = await pool.query(
       `INSERT INTO users (name, email, password_hash, role)
-       VALUES ($1, $2, $3, $4)
+       VALUES ($1, $2, crypt($3, gen_salt('bf', 10)), $4)
        RETURNING id, name, email, role`,
-      [name.trim(), normalizedEmail, passwordHash, 'customer'],
+      [name.trim(), normalizedEmail, password, 'customer'],
     );
 
     return res.status(201).json({ user: result.rows[0] });
@@ -52,14 +53,14 @@ router.post('/login', async (req, res) => {
 
   try {
     const result = await pool.query(
-      `SELECT id, name, email, password_hash, role
+      `SELECT id, name, email, role
        FROM users
-       WHERE email = $1`,
-      [email.trim().toLowerCase()],
+       WHERE email = $1 AND password_hash = crypt($2, password_hash)`,
+      [email.trim().toLowerCase(), password],
     );
     const user = result.rows[0];
 
-    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+    if (!user) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 

@@ -1,4 +1,8 @@
+const { createSecretKey } = require('node:crypto');
 const jwt = require('jsonwebtoken');
+
+// Made once and kept, because making it for every visit is slow.
+let secretKey;
 
 function requireAuth(req, res, next) {
   const authorization = req.headers.authorization;
@@ -16,7 +20,8 @@ function requireAuth(req, res, next) {
   }
 
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    secretKey ??= createSecretKey(Buffer.from(process.env.JWT_SECRET));
+    const payload = jwt.verify(token, secretKey);
     if (
       typeof payload !== 'object' ||
       typeof payload.id !== 'string' ||

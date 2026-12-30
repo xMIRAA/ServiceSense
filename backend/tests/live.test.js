@@ -1,0 +1,195 @@
+// Tests bookings, permissions and recommendations. Gemini is replaced by a fake, so no quota is used.
+// Needs an empty TEST database with both SQL files applied. Never use the real one:
+//   TEST_DATABASE_URL=postgres://... node --test tests/live.test.js
+// To test an already running copy (such as "wrangler dev"), also set TEST_BASE_URL=http://localhost:8787/api
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+if (!process.env.TEST_DATABASE_URL) throw new Error('Set TEST_DATABASE_URL to an empty test database');
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+process.env.JWT_SECRET = 'test-secret';
+process.env.GEMINI_API_KEY = 'test-key';
+
+let geminiCalls = 0;
+let geminiWorks = true;
+let lastQuestion;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  if (!String(url).startsWith('https://generativelanguage.googleapis.com/')) return realFetch(url, options);
+  geminiCalls += 1;
+  lastQuestion = options.body;
+  if (!geminiWorks) return Response.json([{ error: { message: 'quota' } }], { status: 429 });
+  const text = JSON.stringify({ recommendations: [{ packageId: 'pkg-brakes', priority: 'Recommended', reason: 'Test reason', signals: ['42,600 km'] }] });
+  return Response.json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text }] }] });
+};
+
+const pool = require('../db');
+const app = require('../server');
+const rules = require('../lib/bookingRules');
+
+let base;
+let server;
+const id = Date.now();
+const people = {};
+const cars = {};
+const fakeGemini = { skip: process.env.TEST_BASE_URL && 'needs the fake Gemini' };
+const inDays = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+
+async function call(who, method, url, body) {
+  const res = await fetch(base + url, {
+    method,
+    headers: { 'content-type': 'application/json', ...(who && { authorization: `Bearer ${people[who].token}` }) },
+    body: body && JSON.stringify(body),
+  });
+  return { status: res.status, body: res.status === 204 ? null : await res.json() };
+}
+const order = (extra) => ({
+  carId: cars.ann, packageId: 'pkg-full-service', bay: 'Kandy Hub - Bay 01', date: inDays(5), time: '10:00 AM',
+  paymentMethod: 'LankaQR / Pay at Bay', notes: 'Squeaky brakes', ...extra,
+});
+
+test.before(async () => {
+  server = app.listen(0);
+  base = process.env.TEST_BASE_URL || `http://localhost:${server.address().port}/api`;
+  for (const name of ['ann', 'ben', 'tina', 'adam']) {
+    const login = { email: `${name}-${id}@example.com`, password: `pass-${name}-word` };
+    people[name] = {};
+    assert.equal((await call(null, 'POST', '/auth/register', { name, ...login })).status, 201);
+    const role = { tina: 'technician', adam: 'admin' }[name];
+    if (role) await pool.query('UPDATE users SET role = $1 WHERE email = $2', [role, login.email]);
+    people[name] = (await call(null, 'POST', '/auth/login', login)).body;
+  }
+  for (const name of ['ann', 'ben']) {
+    const car = { make: 'Toyota', model: 'Prius', year: 2021, plate_number: `${name}-${id}`, fuel_type: 'Hybrid', odometer_km: 42600, driving_type: 'City' };
+    cars[name] = (await call(name, 'POST', '/cars', car)).body.id;
+  }
+});
+test.after(async () => {
+  server.close();
+  await pool.end();
+});
+
+test('passwords are stored as bcrypt hashes and wrong ones are refused', async () => {
+  const { rows } = await pool.query('SELECT password_hash FROM users WHERE id = $1', [people.ann.user.id]);
+  assert.match(rows[0].password_hash, /^\$2a\$10\$/);
+  const wrong = await call(null, 'POST', '/auth/login', { email: `ann-${id}@example.com`, password: 'wrong-password' });
+  assert.equal(wrong.status, 401);
+});
+
+test('a hash made earlier with bcryptjs still works', async () => {
+  const oldHash = '$2a$10$gzNVWFXQB5Qktb5UxqkS0OSIONyqP5zzJl7zgCMuPUd6QcV8HdD52'; // bcryptjs hash of "old-password-1"
+  await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [oldHash, people.ben.user.id]);
+  const res = await call(null, 'POST', '/auth/login', { email: `ben-${id}@example.com`, password: 'old-password-1' });
+  assert.equal(res.status, 200);
+});
+
+test('a new customer starts with nothing', async () => {
+  assert.deepEqual((await call('ben', 'GET', '/bookings')).body, []);
+});
+
+let booking;
+test('a booking is saved with the right price, time and technician', async () => {
+  const res = await call('ann', 'POST', '/bookings', order());
+  assert.equal(res.status, 201);
+  booking = res.body;
+  assert.match(booking.id, /^EE-\d{4}-\d{4}$/);
+  assert.deepEqual([booking.subtotal, booking.discount, booking.vat, booking.total], [24500, 1500, 1840, 24840]);
+  assert.deepEqual([booking.date, booking.time, booking.status, booking.technician], [inDays(5), '10:00 AM', 'Assigned', 'tina']);
+  assert.equal(booking.vehicleName, 'Toyota Prius 2021');
+});
+
+test('customers see only their own bookings, staff see all', async () => {
+  assert.equal((await call('ann', 'GET', '/bookings')).body.length, 1);
+  assert.equal((await call('ben', 'GET', '/bookings')).body.length, 0);
+  assert.ok((await call('tina', 'GET', '/bookings')).body.length >= 1);
+});
+
+test('the same bay and time cannot be booked twice, even at the same moment', async () => {
+  assert.equal((await call('ben', 'POST', '/bookings', order({ carId: cars.ben }))).status, 409);
+  const both = await Promise.all(['ann', 'ben'].map((who) => call(who, 'POST', '/bookings', order({ carId: cars[who], time: '03:00 PM', packageId: 'pkg-tires' }))));
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
+  assert.equal((await call('ben', 'POST', '/bookings', order({ carId: cars.ben, bay: 'Galle Express - Bay 03' }))).status, 201);
+  const taken = await call('ben', 'GET', `/slots?date=${inDays(5)}&bay=${encodeURIComponent('Kandy Hub - Bay 01')}`);
+  assert.deepEqual(taken.body.map((s) => s.taken).sort(), ['03:00 PM', '10:00 AM']);
+});
+
+test('bad bookings are refused', async () => {
+  assert.equal((await call('ann', 'POST', '/bookings', order({ date: '2020-01-01' }))).status, 400);
+  assert.equal((await call('ann', 'POST', '/bookings', order({ date: '2027-02-31' }))).status, 400);
+  assert.equal((await call('ann', 'POST', '/bookings', order({ time: '09:15 AM' }))).status, 400);
+  assert.equal((await call('ann', 'POST', '/bookings', order({ packageId: 'pkg-none' }))).status, 400);
+  assert.equal((await call('ann', 'POST', '/bookings', order({ carId: cars.ben }))).status, 404);
+  assert.equal((await call('tina', 'POST', '/bookings', order())).status, 403);
+  assert.equal((await fetch(`${base}/bookings`)).status, 401);
+});
+
+test('only staff can change a booking, and only the parts of their job', async () => {
+  const url = `/bookings/${booking.id}`;
+  assert.equal((await call('ann', 'PATCH', url, { status: 'Completed' })).status, 403);
+  assert.equal((await call('tina', 'PATCH', url, { technicianId: null })).status, 400);
+  assert.equal((await call('tina', 'PATCH', url, { status: 'Cancelled' })).status, 400);
+  assert.equal((await call('adam', 'PATCH', url, { total: 1 })).status, 400);
+  assert.equal((await call('adam', 'PATCH', url, { technicianId: people.ann.user.id })).status, 400);
+  assert.equal((await call('adam', 'PATCH', '/bookings/EE-2026-999999', { status: 'Assigned' })).status, 404);
+  assert.equal((await call('adam', 'GET', '/technicians')).body.some((t) => t.name === 'tina'), true);
+  assert.equal((await call('ann', 'GET', '/technicians')).status, 403);
+});
+
+test('a job goes from start to release, with its checks', async () => {
+  const change = (body) => call('tina', 'PATCH', `/bookings/${booking.id}`, body);
+  assert.equal((await change({ status: 'In Progress' })).body.status, 'In Progress');
+  assert.equal((await change({ status: 'Completed' })).status, 409);
+  await change({ status: 'QA Review' });
+  assert.match((await change({ status: 'Completed' })).body.error, /6 left/);
+  const done = await change({ techTasks: Array(6).fill(true), qaChecks: ['Flag', ...Array(9).fill('Pass')], inspectorNotes: 'ok' });
+  assert.equal(done.body.techTasks.every((t) => t.done), true);
+  assert.match((await change({ status: 'Completed' })).body.error, /flagged/);
+  await change({ qaChecks: Array(10).fill('Pass') });
+  assert.equal((await change({ status: 'Completed' })).body.status, 'Completed');
+});
+
+test('messages go to the right person', async () => {
+  const mine = (await call('ann', 'GET', '/notifications')).body;
+  assert.ok(mine.some((n) => n.title === 'Booking Confirmed' && n.unread) && mine.some((n) => n.title === 'Service Completed'));
+  assert.ok((await call('tina', 'GET', '/notifications')).body.every((n) => n.title === 'New Job Assigned'));
+  await call('ann', 'POST', '/notifications/read');
+  assert.ok((await call('ann', 'GET', '/notifications')).body.every((n) => !n.unread));
+});
+
+test('recommendations use Gemini once, are saved, and stay private', fakeGemini, async () => {
+  const url = `/recommendations/${cars.ben}`;
+  const first = await call('ben', 'GET', url);
+  assert.equal(first.body.source, 'gemini');
+  assert.deepEqual((await call('ben', 'GET', url)).body, first.body);
+  assert.equal(geminiCalls, 1);
+  assert.doesNotMatch(lastQuestion, new RegExp(`ben-${id}|example.com`)); // no plate, no email
+  assert.equal((await call('ann', 'GET', url)).status, 404);
+  assert.equal((await call('tina', 'GET', url)).status, 403);
+});
+
+test('if Gemini fails or the daily limit is reached, the backup rules answer and are not saved', fakeGemini, async () => {
+  geminiWorks = false;
+  assert.equal((await call('ann', 'GET', `/recommendations/${cars.ann}`)).body.source, 'rules');
+  geminiWorks = true;
+  await pool.query('UPDATE ai_usage SET calls = 40 WHERE user_id = $1', [people.ann.user.id]);
+  const before = geminiCalls;
+  assert.equal((await call('ann', 'GET', `/recommendations/${cars.ann}`)).body.source, 'rules');
+  assert.equal(geminiCalls, before);
+});
+
+test('a car with bookings cannot be deleted', async () => {
+  assert.equal((await call('ann', 'DELETE', `/cars/${cars.ann}`)).status, 409);
+});
+
+test('the website shows the same prices, bays, times and payment methods', async () => {
+  const seed = await import('../../frontend/src/data/seedData.js');
+  const { body } = await call(null, 'GET', '/packages');
+  assert.deepEqual(body.map((p) => [p.id, p.name, p.price]), seed.SERVICE_PACKAGES.map((p) => [p.id, p.name, p.price]).sort((a, b) => b[2] - a[2]));
+  assert.deepEqual(seed.SERVICE_BAYS, rules.BAYS);
+  assert.deepEqual(seed.TIME_SLOTS, Object.keys(rules.TIMES));
+  assert.deepEqual(seed.PAYMENT_METHODS, rules.PAYMENT_METHODS);
+  const site = fs.readFileSync(path.join(__dirname, '../../frontend/src/utils/formatters.js'), 'utf8');
+  assert.match(site, /subtotal >= 12000 \? 1500 : 0/);
+});

@@ -1,12 +1,16 @@
 const express = require('express');
 const authRouter = require('./routes/auth');
 const carsRouter = require('./routes/cars');
+const bookingsRouter = require('./routes/bookings');
+const recommendationsRouter = require('./routes/recommendations');
+const generalRouter = require('./routes/general');
 const pool = require('./db');
 
 const app = express();
+const api = express.Router();
 
 app.use(express.json());
-app.get('/health', async (req, res) => {
+api.get('/health', async (req, res) => {
   try {
     await pool.query('SELECT 1');
     return res.json({ status: 'ok' });
@@ -15,8 +19,14 @@ app.get('/health', async (req, res) => {
     return res.status(500).json({ error: 'Server error' });
   }
 });
-app.use('/auth', authRouter);
-app.use('/cars', carsRouter);
+api.use('/auth', authRouter);
+api.use('/cars', carsRouter);
+api.use('/bookings', bookingsRouter);
+api.use('/recommendations', recommendationsRouter);
+api.use(generalRouter);
+
+app.use('/api', api); // used by the website
+app.use(api); // the original addresses, such as /auth/login
 
 app.use((req, res) => {
   return res.status(404).json({ error: 'Not found' });
@@ -32,7 +42,7 @@ app.use((error, req, res, next) => {
 });
 
 if (require.main === module) {
-  const port = process.env.PORT || 3000;
+  const port = process.env.PORT || 5000;
   app.listen(port, () => {
     console.log(`ServiceSense API listening on port ${port}`);
   });
