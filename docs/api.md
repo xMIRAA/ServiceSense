@@ -1,0 +1,174 @@
+# ServiceSense API reference
+
+## Base URL and authentication
+
+Use `VITE_API_URL` to configure the API base URL in the frontend. The requested local URL is `http://localhost:5000`; for example:
+
+```js
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+```
+
+The backend currently listens on port `3000` by default. Set `PORT=5000` in the backend environment to use the base URL above.
+
+Send `Authorization: Bearer <token>` for `GET /auth/me` and every `/cars` endpoint. Obtain the token from `POST /auth/login`.
+
+All errors use JSON in this shape:
+
+```json
+{ "error": "..." }
+```
+
+Malformed JSON request bodies return `400` with `{ "error": "Invalid JSON body" }`.
+
+## Authentication
+
+### `POST /auth/register`
+
+Creates a customer account. `name` and `email` must be non-empty strings; email must be valid. `password` must be a string of at least 8 characters.
+
+Request:
+
+```json
+{
+  "name": "Alex Customer",
+  "email": "alex@example.com",
+  "password": "example-password"
+}
+```
+
+Success (`201`):
+
+```json
+{
+  "user": {
+    "id": "uuid",
+    "name": "Alex Customer",
+    "email": "alex@example.com",
+    "role": "customer"
+  }
+}
+```
+
+Errors: `400` invalid registration details; `409` email is already registered; `500` server error.
+
+### `POST /auth/login`
+
+Request:
+
+```json
+{
+  "email": "alex@example.com",
+  "password": "example-password"
+}
+```
+
+Success (`200`):
+
+```json
+{
+  "token": "jwt",
+  "user": {
+    "id": "uuid",
+    "name": "Alex Customer",
+    "email": "alex@example.com",
+    "role": "customer"
+  }
+}
+```
+
+Errors: `400` email and password are required; `401` invalid email or password; `500` server error.
+
+### `GET /auth/me`
+
+Requires authentication. Success (`200`):
+
+```json
+{
+  "id": "uuid",
+  "name": "Alex Customer",
+  "email": "alex@example.com",
+  "role": "customer"
+}
+```
+
+Errors: `401` authentication required; `404` user not found; `500` server error.
+
+## Cars
+
+All car endpoints require a valid bearer token for a customer account. Car records belong to the authenticated user.
+
+The request body for `POST /cars` and `PUT /cars/:id` uses these fields:
+
+```json
+{
+  "make": "Toyota",
+  "model": "Corolla",
+  "year": 2022,
+  "plate_number": "ABC123",
+  "fuel_type": "Hybrid",
+  "odometer_km": 25000,
+  "avg_km_per_week": 300,
+  "driving_type": "Mixed",
+  "last_service_date": "2025-01-15"
+}
+```
+
+`make`, `model`, `year`, `plate_number`, and `odometer_km` are required. The year must be from 1980 through next year; odometer and optional `avg_km_per_week` must be non-negative integers. Optional fields `fuel_type`, `avg_km_per_week`, `driving_type`, and `last_service_date` may be omitted or `null`. `driving_type` is `City`, `Highway`, or `Mixed`; a service date must use `YYYY-MM-DD` and cannot be in the future. For `PUT`, send the full set of required fields; omitted optional fields are stored as `null`.
+
+Successful car responses contain the database row:
+
+```json
+{
+  "id": "uuid",
+  "user_id": "uuid",
+  "make": "Toyota",
+  "model": "Corolla",
+  "year": 2022,
+  "plate_number": "ABC123",
+  "fuel_type": "Hybrid",
+  "odometer_km": 25000,
+  "avg_km_per_week": 300,
+  "driving_type": "Mixed",
+  "last_service_date": "2025-01-15"
+}
+```
+
+### `POST /cars`
+
+Creates a car. Success (`201`): one car object as above.
+
+Errors: `400` invalid car details; `401` authentication required; `403` forbidden (account is not a customer); `409` plate number is already registered; `500` server error.
+
+### `GET /cars`
+
+Lists the authenticated customer's cars. Intended success (`200`): an array of car objects.
+
+**Schema limitation:** the current schema does not define `cars.created_at`, but this route sorts by that column. With the provided schema, this request returns `500` until the route/schema mismatch is resolved.
+
+Errors: `401` authentication required; `403` forbidden; `500` server error.
+
+### `GET /cars/:id`
+
+Fetches one of the authenticated customer's cars. Success (`200`): one car object.
+
+Errors: `400` invalid car ID; `401` authentication required; `403` forbidden; `404` car not found; `500` server error.
+
+### `PUT /cars/:id`
+
+Replaces the editable fields of one of the authenticated customer's cars. Success (`200`): the updated car object.
+
+Errors: `400` invalid car ID or invalid car details; `401` authentication required; `403` forbidden; `404` car not found; `409` plate number is already registered; `500` server error.
+
+### `DELETE /cars/:id`
+
+Deletes one of the authenticated customer's cars. Success: `204 No Content` (empty response body).
+
+Errors: `400` invalid car ID; `401` authentication required; `403` forbidden; `404` car not found; `500` server error.
+
+## Not built yet
+
+- Slots
+- Bookings
+- Notifications
+- Admin endpoints
+- Technician endpoints
