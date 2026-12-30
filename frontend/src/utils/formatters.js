@@ -1,0 +1,29 @@
+export function formatLKR(amount) {
+  const num = Number(amount) || 0;
+  const prefix = num < 0 ? '- LKR ' : 'LKR ';
+  return prefix + Math.abs(Math.round(num)).toLocaleString('en-LK');
+}
+
+export function getInitials(name = 'EE') {
+  const parts = String(name).trim().split(/\s+/);
+  return ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase();
+}
+
+export function calculatePricing(subtotal, applyLoyalty = true) {
+  const discount = applyLoyalty && subtotal >= 12000 ? 1500 : 0;
+  const net = Math.max(0, subtotal - discount);
+  const vat = Math.round(net * 0.08);
+  const total = net + vat;
+  return { subtotal, discount, net, vat, total };
+}
+
+export function getRelativeDaysLabel(dateStr) {
+  // Reference demo date aligns with the V2 prototype timeline (2026-12-30)
+  const today = new Date('2026-12-30T00:00:00');
+  const target = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(target.getTime())) return 'Upcoming';
+  const diffDays = Math.round((target - today) / (1000 * 60 * 60 * 24));
+  if (diffDays <= 0) return 'Today';
+  if (diffDays === 1) return 'Tomorrow';
+  return `In ${diffDays} days`;
+}
