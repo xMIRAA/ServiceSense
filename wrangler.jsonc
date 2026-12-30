@@ -1,0 +1,18 @@
+// Settings for the live website on Cloudflare. Steps: docs/DEPLOY.md
+// Never write keys or passwords here. This file is public.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "servicesense",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./frontend/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "vars": { "ON_CLOUDFLARE": "yes" },
+  // The ID is not a secret. It comes from Cloudflare after the database is linked.
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "PASTE_HYPERDRIVE_ID_HERE" }],
+  "observability": { "enabled": true }
+}
