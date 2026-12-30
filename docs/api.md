@@ -2,15 +2,9 @@
 
 ## Base URL and authentication
 
-Use `VITE_API_URL` to configure the API base URL in the frontend. The requested local URL is `http://localhost:5000`; for example:
+The website calls `/api/...` on its own address, for example `/api/auth/login`. On your computer, Vite sends these requests to `http://localhost:5000`. The backend also answers without `/api`.
 
-```js
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-```
-
-The backend currently listens on port `3000` by default. Set `PORT=5000` in the backend environment to use the base URL above.
-
-Send `Authorization: Bearer <token>` for `GET /auth/me` and every `/cars` endpoint. Obtain the token from `POST /auth/login`.
+Send `Authorization: Bearer <token>` for every endpoint except register, login, `/packages` and `/health`. Obtain the token from `POST /auth/login`.
 
 All errors use JSON in this shape:
 
@@ -163,12 +157,28 @@ Errors: `400` invalid car ID or invalid car details; `401` authentication requir
 
 Deletes one of the authenticated customer's cars. Success: `204 No Content` (empty response body).
 
-Errors: `400` invalid car ID; `401` authentication required; `403` forbidden; `404` car not found; `500` server error.
+Errors: `400` invalid car ID; `401` authentication required; `403` forbidden; `404` car not found; `409` the car has bookings; `500` server error.
 
-## Not built yet
+## Packages and times
 
-- Slots
-- Bookings
-- Notifications
-- Admin endpoints
-- Technician endpoints
+- `GET /packages`: all service packages, `[{ "id": "pkg-oil", "name": "...", "price": 11800 }]`. No login needed.
+- `GET /slots?date=2026-12-31&bay=Kandy Hub - Bay 01`: times already taken, `[{ "taken": "10:00 AM" }]`.
+
+## Bookings
+
+- `GET /bookings`: customers get their own bookings. Technicians and admins get all of them.
+- `POST /bookings` (customer): `{ "carId", "packageId", "bay", "date", "time", "paymentMethod", "notes" }`. The server works out the price and picks the technician with the fewest open jobs.
+  Errors: `400` invalid details or a time in the past; `404` not your car; `409` that bay and time is taken.
+- `PATCH /bookings/:id`: send only what changes.
+  - Technician: `status` (`In Progress`, `QA Review`, `Completed`), `techTasks` (6 true/false), `qaChecks` (10 of `Pass`, `Pending`, `Flag`), `inspectorNotes`, `notes`.
+  - Admin: `status` (any), `technicianId`.
+  - A technician can only complete a job that is in QA Review, with all tasks done and nothing flagged (`409` if not).
+
+## Recommendations
+
+- `GET /recommendations/:carId` (customer): `{ "source": "gemini" | "rules", "recommendations": [...] }`. See `AI_FEATURE.md`.
+
+## Notifications and staff
+
+- `GET /notifications`: your latest 20. `POST /notifications/read`: marks all as read (`204`).
+- `GET /technicians` (admin): `[{ "id", "name" }]`.

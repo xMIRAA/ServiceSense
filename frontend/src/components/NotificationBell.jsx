@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, RotateCcw } from 'lucide-react';
+import { Bell } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export default function NotificationBell() {
-  const { data, markAllNotificationsRead, resetDemoData } = useApp();
+  const { data, markAllNotificationsRead } = useApp();
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
 
@@ -49,6 +49,9 @@ export default function NotificationBell() {
           </div>
 
           <div className="max-h-80 overflow-y-auto divide-y divide-neutral-100">
+            {data.notifications.length === 0 && (
+              <p className="px-4 py-6 text-center text-xs text-ink-muted">No notifications yet.</p>
+            )}
             {data.notifications.map((n) => (
               <div
                 key={n.id}
@@ -66,21 +69,6 @@ export default function NotificationBell() {
                 </div>
               </div>
             ))}
-          </div>
-
-          <div className="px-4 py-2.5 bg-neutral-50 border-t border-neutral-100 flex items-center justify-between">
-            <span className="text-xs text-ink-muted">Live sync enabled</span>
-            <button
-              type="button"
-              onClick={() => {
-                resetDemoData();
-                setOpen(false);
-              }}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset Demo Data
-            </button>
           </div>
         </div>
       )}

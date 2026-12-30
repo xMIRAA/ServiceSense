@@ -4,6 +4,7 @@ node_modules/
 # secrets and local settings
 .env
 .env.*
+.dev.vars*
 !.env.example
 frontend/.env
 
@@ -14,6 +15,7 @@ npm-debug.log*
 # build output
 dist/
 build/
+.wrangler/
 
 # python (AI service)
 venv/

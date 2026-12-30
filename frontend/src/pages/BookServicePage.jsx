@@ -1,18 +1,35 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Sparkles, Check } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import AppShell from '../components/AppShell';
+import EmptyState from '../components/EmptyState';
 import {
   SERVICE_BAYS,
   SERVICE_PACKAGES,
   TIME_SLOTS,
   PAYMENT_METHODS,
 } from '../data/seedData';
-import { calculatePricing, formatLKR } from '../utils/formatters';
-import { analyzeSingleVehicle } from '../utils/aiEngine';
+import { calculatePricing, formatLKR, getToday } from '../utils/formatters';
+import { api } from '../utils/api';
+import { useRecommendations } from '../utils/aiEngine';
 
 export default function BookServicePage() {
-  const { data, updateDraft, createBooking, addToast } = useApp();
+  const { data, navigate } = useApp();
+  if (data.vehicles.length > 0) return <BookingForm />;
+  return (
+    <AppShell title="Book a Vehicle Service">
+      <EmptyState
+        title="Add your car first"
+        message="You need a car in My Garage before you can book a service."
+        actionLabel="Go to My Garage"
+        onAction={() => navigate('customer-dashboard')}
+      />
+    </AppShell>
+  );
+}
+
+function BookingForm() {
+  const { data, updateDraft, createBooking } = useApp();
   const draft = data.bookingDraft;
 
   const selectedVehicle =
@@ -21,30 +38,30 @@ export default function BookServicePage() {
     SERVICE_PACKAGES.find((p) => p.id === draft.packageId) || SERVICE_PACKAGES[0];
   const pricing = calculatePricing(selectedPkg.price, true);
 
-  const aiRec = useMemo(
-    () => analyzeSingleVehicle(selectedVehicle, data.bookings),
-    [selectedVehicle, data.bookings]
-  );
+  const vehicleList = useMemo(() => [selectedVehicle], [selectedVehicle]);
+  const ai = useRecommendations(vehicleList, data.bookings);
+  const aiRec = ai.items[0] || null;
+  const isGemini = ai.source === 'gemini';
 
-  const occupiedSlots = useMemo(
-    () =>
-      data.bookings
-        .filter(
-          (b) =>
-            b.bay === draft.bay &&
-            b.date === draft.date &&
-            b.status !== 'Completed' &&
-            b.status !== 'Cancelled'
-        )
-        .map((b) => b.time),
-    [data.bookings, draft.bay, draft.date]
-  );
+  // Times other customers have already booked. They are checked again when the booking is saved.
+  const [occupiedSlots, setOccupiedSlots] = useState([]);
+  const [booking, setBooking] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setOccupiedSlots([]);
+    if (!draft.date) return undefined;
+    api(`/slots?date=${draft.date}&bay=${encodeURIComponent(draft.bay)}`)
+      .then((rows) => !cancelled && setOccupiedSlots(rows.map((row) => row.taken)))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [draft.date, draft.bay, data.bookings]);
 
-  const handleConfirm = () => {
-    const res = createBooking();
-    if (res.error) {
-      addToast('Slot Unavailable', res.error, 'warning');
-    }
+  const canBook = Boolean(draft.date) && !occupiedSlots.includes(draft.time) && !booking;
+  const handleConfirm = async () => {
+    setBooking(true);
+    if (!(await createBooking(selectedVehicle.id))) setBooking(false);
   };
 
   return (
@@ -90,8 +107,8 @@ export default function BookServicePage() {
                   className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
                 >
                   {SERVICE_BAYS.map((bay) => (
-                    <option key={bay.name} value={bay.name}>
-                      {bay.name}
+                    <option key={bay} value={bay}>
+                      {bay}
                     </option>
                   ))}
                 </select>
@@ -104,7 +121,7 @@ export default function BookServicePage() {
                   <Sparkles className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
                   <div>
                     <div className="text-[11px] font-bold uppercase tracking-wider text-brand-600">
-                      AI Personalized Suggestion · {aiRec.confidence}% Match
+                      {isGemini ? 'AI Suggestion · Google Gemini' : 'Basic suggestion · Gemini not available'}
                     </div>
                     <div className="text-xs text-ink mt-0.5">
                       We recommend <strong>{aiRec.packageName}</strong> — {aiRec.reason}
@@ -116,7 +133,7 @@ export default function BookServicePage() {
                   onClick={() => updateDraft({ packageId: aiRec.packageId })}
                   className="px-3 py-1.5 rounded-lg bg-brand-100 hover:bg-brand-200 text-brand-700 text-xs font-semibold transition shrink-0"
                 >
-                  {draft.packageId === aiRec.packageId ? '✓ Selected' : 'Apply AI Pick'}
+                  {draft.packageId === aiRec.packageId ? '✓ Selected' : 'Choose this'}
                 </button>
               </div>
             )}
@@ -150,7 +167,7 @@ export default function BookServicePage() {
                       <div className="flex items-center justify-between gap-2">
                         {isAIPick ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-brand-100 text-brand-600 text-[10.5px] font-bold mb-1.5">
-                            ★ AI Recommended
+                            {isGemini ? '★ AI Recommended' : '★ Suggested'}
                           </span>
                         ) : (
                           <span />
@@ -193,6 +210,8 @@ export default function BookServicePage() {
               <label className="block text-xs font-semibold text-ink mb-1.5">Service Date</label>
               <input
                 type="date"
+                min={getToday()}
+                max={getToday(365)}
                 value={draft.date}
                 onChange={(e) => updateDraft({ date: e.target.value })}
                 className="w-full max-w-[240px] px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
@@ -234,6 +253,7 @@ export default function BookServicePage() {
               </label>
               <textarea
                 rows={3}
+                maxLength={500}
                 value={draft.notes}
                 onChange={(e) => updateDraft({ notes: e.target.value })}
                 placeholder="Describe any sounds, dashboard warnings, or special requests..."
@@ -321,7 +341,8 @@ export default function BookServicePage() {
             <button
               type="button"
               onClick={handleConfirm}
-              className="w-full mt-3 py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold shadow-brand transition"
+              disabled={!canBook}
+              className="w-full mt-3 py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold shadow-brand transition disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Confirm &amp; Pay {formatLKR(pricing.total)}
             </button>

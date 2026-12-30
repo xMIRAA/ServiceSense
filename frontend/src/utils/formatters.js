@@ -17,9 +17,14 @@ export function calculatePricing(subtotal, applyLoyalty = true) {
   return { subtotal, discount, net, vat, total };
 }
 
+/** Today's date in Sri Lanka as YYYY-MM-DD, plus an optional number of days. */
+export function getToday(addDays = 0) {
+  const date = new Date(Date.now() + addDays * 24 * 60 * 60 * 1000);
+  return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Colombo' });
+}
+
 export function getRelativeDaysLabel(dateStr) {
-  // Reference demo date aligns with the V2 prototype timeline (2026-12-30)
-  const today = new Date('2026-12-30T00:00:00');
+  const today = new Date(`${getToday()}T00:00:00`);
   const target = new Date(`${dateStr}T00:00:00`);
   if (Number.isNaN(target.getTime())) return 'Upcoming';
   const diffDays = Math.round((target - today) / (1000 * 60 * 60 * 24));

@@ -2,13 +2,25 @@ import React from 'react';
 import { Printer } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import AppShell from '../components/AppShell';
+import EmptyState from '../components/EmptyState';
 import BrandLogo from '../components/BrandLogo';
 import { formatLKR } from '../utils/formatters';
 
 export default function PaymentReceiptPage() {
   const { selectedBooking: b, navigate } = useApp();
 
-  if (!b) return null;
+  if (!b) {
+    return (
+      <AppShell title="Official Payment Receipt">
+        <EmptyState
+          title="No bookings yet"
+          message="Book your first service to see it here."
+          actionLabel="Book a Service"
+          onAction={() => navigate('book-service')}
+        />
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell
@@ -35,7 +47,7 @@ export default function PaymentReceiptPage() {
           <div className="sm:text-right">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EAF7F0] text-[#147048] text-xs font-bold mb-2">
               <span className="w-1.5 h-1.5 rounded-full bg-current" />
-              PAID IN FULL
+              DEMO PAYMENT
             </span>
             <h2 className="text-xl font-extrabold text-ink">Payment Receipt</h2>
             <div className="text-xs text-ink-muted font-mono mt-1">
@@ -121,7 +133,7 @@ export default function PaymentReceiptPage() {
         </div>
 
         <div className="mt-5 px-5 py-4 rounded-2xl bg-ink text-white flex items-center justify-between">
-          <span className="font-bold text-base">Total Paid</span>
+          <span className="font-bold text-base">Total</span>
           <span className="font-mono font-extrabold text-xl">{formatLKR(b.total)}</span>
         </div>
 

@@ -239,6 +239,9 @@ router.delete('/:id', async (req, res) => {
 
     return res.status(204).end();
   } catch (error) {
+    if (error.code === '23503') {
+      return res.status(409).json({ error: 'This car has bookings, so it cannot be deleted' });
+    }
     console.error('Deleting car failed:', error);
     return res.status(500).json({ error: 'Server error' });
   }

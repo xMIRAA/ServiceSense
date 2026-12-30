@@ -14,10 +14,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import AppShell from '../components/AppShell';
+import EmptyState from '../components/EmptyState';
 import StatusBadge from '../components/StatusBadge';
 import { AddVehicleModal, UpdateOdometerModal } from '../components/VehicleModals';
-import { formatLKR, getRelativeDaysLabel } from '../utils/formatters';
-import { getVehicleRecommendations } from '../utils/aiEngine';
+import { formatLKR, getRelativeDaysLabel, getToday } from '../utils/formatters';
+import { useRecommendations } from '../utils/aiEngine';
 
 export default function CustomerDashboard() {
   const { data, currentUser, navigate, updateDraft, addToast } = useApp();
@@ -33,21 +34,19 @@ export default function CustomerDashboard() {
     .filter((b) => b.status !== 'Cancelled')
     .reduce((sum, b) => sum + (b.subtotal - b.discount), 0);
 
-  const loyaltyPoints = currentUser?.loyaltyPoints ?? 1450;
-  const loyaltySaved = currentUser?.loyaltySaved ?? 2300;
+  const { loyaltyPoints, loyaltySaved } = currentUser;
   const tierLabel = loyaltyPoints >= 2000 ? 'Gold Member Tier' : 'Silver Member Tier';
 
-  const upcomingBooking = useMemo(() => {
-    const candidates = data.bookings.filter(
-      (b) => b.status === 'Assigned' || b.status === 'Pending'
-    );
-    return candidates[0] || activeBookings[0] || null;
-  }, [data.bookings, activeBookings]);
-
-  const aiRecommendations = useMemo(
-    () => getVehicleRecommendations(data.vehicles, data.bookings),
-    [data.vehicles, data.bookings]
+  // The soonest booking from today on
+  const upcomingBooking = useMemo(
+    () =>
+      data.bookings
+        .filter((b) => ['Assigned', 'Pending'].includes(b.status) && b.date >= getToday())
+        .sort((a, b) => a.date.localeCompare(b.date))[0],
+    [data.bookings]
   );
+
+  const ai = useRecommendations(data.vehicles, data.bookings);
 
   const handleBookRecommended = (rec) => {
     updateDraft({ vehicleId: rec.vehicleId, packageId: rec.packageId });
@@ -55,7 +54,7 @@ export default function CustomerDashboard() {
     navigate('book-service');
   };
 
-  const firstName = (currentUser?.name || 'Lumini').split(' ')[0];
+  const firstName = currentUser.name.split(' ')[0];
 
   return (
     <AppShell
@@ -72,7 +71,7 @@ export default function CustomerDashboard() {
             </span>
           </div>
           <div className="font-display text-2xl font-extrabold text-ink">{activeBookings.length}</div>
-          <div className="text-xs text-[#147048] font-medium mt-1">Live bay tracking enabled</div>
+          <div className="text-xs text-[#147048] font-medium mt-1">Open right now</div>
         </div>
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card hover:shadow-soft transition">
@@ -85,7 +84,7 @@ export default function CustomerDashboard() {
           <div className="font-display text-2xl font-extrabold text-ink">
             {completedBookings.length}
           </div>
-          <div className="text-xs text-[#147048] font-medium mt-1">100% QA certified</div>
+          <div className="text-xs text-[#147048] font-medium mt-1">Finished and released</div>
         </div>
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card hover:shadow-soft transition">
@@ -127,7 +126,7 @@ export default function CustomerDashboard() {
               <div>
                 <h2 className="text-base font-bold text-ink">My Service Bookings</h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  Real-time service status across all Expert_Engines bays
+                  Service status across all Expert_Engines bays
                 </p>
               </div>
               <button
@@ -202,6 +201,9 @@ export default function CustomerDashboard() {
                   ))}
                 </tbody>
               </table>
+              {data.bookings.length === 0 && (
+                <EmptyState title="No bookings yet" message="Your service bookings will show here." />
+              )}
             </div>
           </div>
 
@@ -214,7 +216,11 @@ export default function CustomerDashboard() {
                 </span>
                 <div>
                   <h2 className="text-base font-bold text-ink">AI Service Recommendations</h2>
-                  <p className="text-xs text-ink-muted">Prototype suggestions for your garage</p>
+                  <p className="text-xs text-ink-muted">
+                    {ai.source === 'gemini' && 'Powered by Google Gemini'}
+                    {ai.source === 'rules' && 'Basic rules (Gemini is not available right now)'}
+                    {!ai.source && 'Suggestions for your garage'}
+                  </p>
                 </div>
               </div>
 
@@ -236,17 +242,28 @@ export default function CustomerDashboard() {
               <div className="px-5 py-3.5 bg-surface-warm border-b border-brand-100 text-xs text-ink-secondary flex items-start gap-2.5">
                 <Info className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
-                  Our standalone recommendation engine analyzes each vehicle&apos;s{' '}
-                  <strong>odometer reading</strong>, <strong>driving pattern</strong> (e.g., city
-                  stop-and-go vs. highway), <strong>powertrain type</strong>, and{' '}
-                  <strong>prior service history</strong> to highlight urgent safety inspections and
-                  routine maintenance packages.
+                  Google Gemini looks at each vehicle&apos;s <strong>odometer reading</strong>,{' '}
+                  <strong>driving pattern</strong>, <strong>fuel type</strong> and{' '}
+                  <strong>service history</strong>, then picks from our service packages. We first
+                  remove services that don&apos;t fit your car, or that you had in the last 90 days
+                  or already booked. Your name, email and number plate are not sent.
                 </p>
               </div>
             )}
 
             <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
-              {aiRecommendations.slice(0, 4).map((rec) => (
+              {ai.items.length === 0 && (
+                <p className="text-sm text-ink-muted md:col-span-2">
+                  {ai.status === 'loading' && 'Checking your vehicles…'}
+                  {ai.status === 'error' &&
+                    'Recommendations are not available right now. Please try again later.'}
+                  {ai.status === 'ready' &&
+                    (data.vehicles.length > 0
+                      ? 'No extra services needed right now.'
+                      : 'Add your car to get recommendations.')}
+                </p>
+              )}
+              {ai.items.map((rec) => (
                 <div
                   key={rec.id}
                   className="p-4 rounded-xl border border-neutral-200 bg-surface-warm/50 hover:border-brand-300 transition flex flex-col justify-between gap-3"
@@ -261,6 +278,13 @@ export default function CustomerDashboard() {
                     </div>
                     <h3 className="text-sm font-bold text-ink">{rec.packageName}</h3>
                     <p className="text-xs text-ink-muted mt-1 leading-relaxed">{rec.reason}</p>
+                    {rec.signals.length > 0 && (
+                      <ul className="mt-2 list-disc pl-4 text-xs text-ink-muted space-y-0.5">
+                        {rec.signals.map((signal) => (
+                          <li key={signal}>{signal}</li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between pt-2.5 border-t border-neutral-200/70">
@@ -300,6 +324,14 @@ export default function CustomerDashboard() {
             </div>
 
             <div className="p-4 space-y-3.5">
+              {data.vehicles.length === 0 && (
+                <EmptyState
+                  title="No vehicles yet"
+                  message="Add your car to book a service and get AI recommendations."
+                  actionLabel="Add my car"
+                  onAction={() => setAddCarOpen(true)}
+                />
+              )}
               {data.vehicles.map((v) => (
                 <div
                   key={v.id}
