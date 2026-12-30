@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Star, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react';
+import { ShieldCheck, Star, AlertCircle, ArrowRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import BrandLogo from '../components/BrandLogo';
 import Modal from '../components/Modal';
 
 export default function LoginPage() {
-  const { login, register, addToast } = useApp();
+  const { login, register } = useApp();
   const [tab, setTab] = useState('login');
 
   // Login state — zero role selection anywhere
@@ -21,37 +21,22 @@ export default function LoginPage() {
 
   // Forgot Password modal
   const [forgotOpen, setForgotOpen] = useState(false);
-  const [resetEmail, setResetEmail] = useState('');
-  const [resetSent, setResetSent] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  const handleLoginSubmit = (e) => {
+  const submit = async (e, action) => {
     e.preventDefault();
     setErrorMsg('');
-    const res = login({ identifier, password, rememberMe });
-    if (res.error) setErrorMsg(res.error);
+    setBusy(true);
+    const res = await action();
+    if (res.error) {
+      setErrorMsg(res.error);
+      setBusy(false);
+    }
   };
-
-  const handleDemoShortcut = (demoEmail) => {
-    setTab('login');
-    setErrorMsg('');
-    setIdentifier(demoEmail);
-    setPassword('demo1234');
-    login({ identifier: demoEmail, password: 'demo1234', rememberMe });
-  };
-
-  const handleRegisterSubmit = (e) => {
-    e.preventDefault();
-    setErrorMsg('');
-    const res = register({ name: regName, email: regEmail, password: regPassword });
-    if (res.error) setErrorMsg(res.error);
-  };
-
-  const handleResetSubmit = (e) => {
-    e.preventDefault();
-    if (!resetEmail.trim()) return;
-    setResetSent(true);
-    addToast('Reset Link Sent', `Recovery instructions sent to ${resetEmail}.`, 'success');
-  };
+  const handleLoginSubmit = (e) =>
+    submit(e, () => login({ email: identifier, password, rememberMe }));
+  const handleRegisterSubmit = (e) =>
+    submit(e, () => register({ name: regName, email: regEmail, password: regPassword }));
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-white">
@@ -206,11 +191,7 @@ export default function LoginPage() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setResetEmail(identifier.includes('@') ? identifier : '');
-                    setResetSent(false);
-                    setForgotOpen(true);
-                  }}
+                  onClick={() => setForgotOpen(true)}
                   className="text-xs font-semibold text-brand-600 hover:text-brand-700"
                 >
                   Forgot Password?
@@ -219,6 +200,7 @@ export default function LoginPage() {
 
               <button
                 type="submit"
+                disabled={busy}
                 className="w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white text-sm font-semibold shadow-brand transition flex items-center justify-center gap-2"
               >
                 Login
@@ -268,60 +250,23 @@ export default function LoginPage() {
                   id="reg-password"
                   type="password"
                   required
-                  minLength={6}
+                  minLength={8}
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
+                  placeholder="Minimum 8 characters"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
                 />
               </div>
 
               <button
                 type="submit"
+                disabled={busy}
                 className="w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold shadow-brand transition"
               >
                 Create Account
               </button>
             </form>
           )}
-
-          {/* Prototype Demo Access Section matching V2 Screenshot */}
-          <div className="mt-7 pt-6 border-t border-neutral-200">
-            <div className="text-xs font-bold text-ink uppercase tracking-wider mb-1">
-              Demo access
-            </div>
-            <p className="text-xs text-ink-muted leading-relaxed mb-3.5">
-              Use a shortcut below, or log in as{' '}
-              <span className="font-mono text-ink">customer@example.com</span>,{' '}
-              <span className="font-mono text-ink">admin@example.com</span>, or{' '}
-              <span className="font-mono text-ink">technician@example.com</span> with{' '}
-              <span className="font-mono text-ink">demo1234</span>.
-            </p>
-
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => handleDemoShortcut('customer@example.com')}
-                className="px-2.5 py-2.5 rounded-xl border border-neutral-200 bg-surface-warm hover:bg-brand-100 hover:border-brand-300 text-ink hover:text-brand-700 text-xs font-semibold leading-tight text-center transition"
-              >
-                Customer Demo Login
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDemoShortcut('admin@example.com')}
-                className="px-2.5 py-2.5 rounded-xl border border-neutral-200 bg-surface-warm hover:bg-brand-100 hover:border-brand-300 text-ink hover:text-brand-700 text-xs font-semibold leading-tight text-center transition"
-              >
-                Admin Demo Login
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDemoShortcut('technician@example.com')}
-                className="px-2.5 py-2.5 rounded-xl border border-neutral-200 bg-surface-warm hover:bg-brand-100 hover:border-brand-300 text-ink hover:text-brand-700 text-xs font-semibold leading-tight text-center transition"
-              >
-                Technician Demo Login
-              </button>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -329,58 +274,13 @@ export default function LoginPage() {
       <Modal
         open={forgotOpen}
         onClose={() => setForgotOpen(false)}
-        title="Reset Your Password"
-        subtitle="Enter the email address associated with your Expert_Engines account"
+        title="Forgot your password?"
         maxWidth="max-w-md"
       >
-        {resetSent ? (
-          <div className="text-center py-4 space-y-3">
-            <div className="w-12 h-12 rounded-full bg-[#EAF7F0] text-[#147048] flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
-            <h4 className="text-base font-bold text-ink">Check your inbox</h4>
-            <p className="text-xs text-ink-muted leading-relaxed">
-              We sent a password recovery link to <strong>{resetEmail}</strong>. For prototype
-              testing, you can also sign in using password <code className="font-mono">demo1234</code>.
-            </p>
-            <button
-              type="button"
-              onClick={() => setForgotOpen(false)}
-              className="mt-2 px-5 py-2 rounded-xl bg-brand-600 text-white text-xs font-semibold"
-            >
-              Back to Login
-            </button>
-          </div>
-        ) : (
-          <form onSubmit={handleResetSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-ink mb-1.5">Email Address</label>
-              <input
-                type="email"
-                required
-                value={resetEmail}
-                onChange={(e) => setResetEmail(e.target.value)}
-                placeholder="customer@example.com"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setForgotOpen(false)}
-                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-brand"
-              >
-                Send Reset Link
-              </button>
-            </div>
-          </form>
-        )}
+        <p className="text-sm text-ink-muted leading-relaxed">
+          Password reset by email is not available yet. Please contact the service centre, and our
+          staff will help you.
+        </p>
       </Modal>
     </div>
   );

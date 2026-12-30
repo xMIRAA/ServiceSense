@@ -1,41 +1,60 @@
-import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
-import {
-  SERVICE_BAYS,
-  SERVICE_PACKAGES,
-  TECH_CHECKLIST_TEMPLATE,
-  QA_CHECKLIST_TEMPLATE,
-  createInitialState,
-} from '../data/seedData';
-import { calculatePricing } from '../utils/formatters';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { api, getToken, saveToken } from '../utils/api';
+import { getToday } from '../utils/formatters';
 
-const DATA_STORAGE_KEY = 'expert_engines_react_data_v3';
-const SESSION_KEY = 'expert_engines_react_session_v3';
+const REFRESH_MS = 30000;
+const NOTES_SAVE_DELAY_MS = 700;
+
+// Older versions kept everything, including passwords, in the browser. Remove that.
+['expert_engines_react_data_v3', 'expert_engines_react_session_v3'].forEach((key) => {
+  localStorage.removeItem(key);
+  sessionStorage.removeItem(key);
+});
+
+const DRIVING_LABELS = {
+  City: 'Mostly City Driving',
+  Highway: 'Highway Commute',
+  Mixed: 'Mixed Daily',
+};
 
 const AppContext = createContext(null);
 
-function loadPersistedData() {
-  try {
-    const raw = localStorage.getItem(DATA_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return { ...createInitialState(), ...parsed };
-    }
-  } catch (err) {
-    console.warn('Could not read persisted data:', err);
-  }
-  return createInitialState();
+function createEmptyData() {
+  return {
+    vehicles: [],
+    bookings: [],
+    notifications: [],
+    technicians: [],
+    bookingDraft: {
+      vehicleId: '',
+      bay: 'Colombo Flagship - Bay 01',
+      packageId: 'pkg-full-service',
+      date: getToday(1),
+      time: '10:00 AM',
+      paymentMethod: 'LankaQR / Pay at Bay',
+      notes: '',
+    },
+  };
 }
 
-function loadPersistedSession() {
-  try {
-    const localSession = localStorage.getItem(SESSION_KEY);
-    if (localSession) return JSON.parse(localSession);
-    const tabSession = sessionStorage.getItem(SESSION_KEY);
-    if (tabSession) return JSON.parse(tabSession);
-  } catch (err) {
-    console.warn('Could not read persisted session:', err);
-  }
-  return null;
+function toVehicle(car) {
+  return {
+    id: car.id,
+    name: `${car.make} ${car.model} ${car.year}`,
+    plate: car.plate_number,
+    fuelType: car.fuel_type || 'Fuel type not set',
+    odometer: car.odometer_km,
+    drivingHabit: DRIVING_LABELS[car.driving_type] || '',
+    status: car.odometer_km >= 45000 ? 'Service Due' : 'Healthy',
+    car,
+  };
+}
+
+function toNotification(n) {
+  return {
+    ...n,
+    time: new Date(n.createdAt).toLocaleString('en-LK', { dateStyle: 'medium', timeStyle: 'short' }),
+  };
 }
 
 function getDefaultRouteForRole(role) {
@@ -44,23 +63,32 @@ function getDefaultRouteForRole(role) {
   return 'customer-dashboard';
 }
 
-export function AppProvider({ children }) {
-  const [data, setData] = useState(loadPersistedData);
-  const [currentUser, setCurrentUser] = useState(loadPersistedSession);
-  const [activeRoute, setActiveRoute] = useState(() =>
-    currentUser ? getDefaultRouteForRole(currentUser.role) : 'login'
-  );
-  const [selectedBookingId, setSelectedBookingId] = useState('EE-2026-0481');
-  const [toasts, setToasts] = useState([]);
+/** Loads everything the signed-in person is allowed to see. */
+async function loadAll(role) {
+  const [bookings, notifications, cars, technicians] = await Promise.all([
+    api('/bookings'),
+    api('/notifications'),
+    role === 'customer' ? api('/cars') : [],
+    role === 'admin' ? api('/technicians') : [],
+  ]);
+  return {
+    bookings,
+    notifications: notifications.map(toNotification),
+    vehicles: cars.map(toVehicle),
+    technicians,
+  };
+}
 
-  // Persist domain data
-  useEffect(() => {
-    try {
-      localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(data));
-    } catch (err) {
-      console.warn('Could not save data:', err);
-    }
-  }, [data]);
+export function AppProvider({ children }) {
+  const [data, setData] = useState(createEmptyData);
+  const [account, setAccount] = useState(null);
+  const [starting, setStarting] = useState(() => Boolean(getToken()));
+  const [activeRoute, setActiveRoute] = useState('login');
+  const [selectedBookingId, setSelectedBookingId] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const pendingSaves = useRef(0); // while saving, a refresh must not put old values back
+  const saveQueue = useRef(Promise.resolve()); // saves go one by one, so quick clicks stay in order
+  const notesTimer = useRef(null);
 
   const addToast = useCallback((title, message = '', type = 'info') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -74,157 +102,102 @@ export function AppProvider({ children }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const pushNotification = useCallback((title, message) => {
-    setData((prev) => ({
-      ...prev,
-      notifications: [
-        {
-          id: `ntf-${Date.now()}`,
-          title,
-          message,
-          time: 'Just now',
-          unread: true,
-        },
-        ...prev.notifications,
-      ].slice(0, 20),
-    }));
+  const signOut = useCallback(() => {
+    clearTimeout(notesTimer.current);
+    notesTimer.current = null;
+    saveToken(null);
+    setAccount(null);
+    setData(createEmptyData());
+    setSelectedBookingId(null);
+    setActiveRoute('login');
   }, []);
 
-  const markAllNotificationsRead = useCallback(() => {
-    setData((prev) => ({
-      ...prev,
-      notifications: prev.notifications.map((n) => ({ ...n, unread: false })),
-    }));
-  }, []);
-
-  const persistSession = (user, rememberMe) => {
-    try {
-      localStorage.removeItem(SESSION_KEY);
-      sessionStorage.removeItem(SESSION_KEY);
-      if (user) {
-        const storage = rememberMe ? localStorage : sessionStorage;
-        storage.setItem(SESSION_KEY, JSON.stringify(user));
+  /** Shows a clear message for a failed action. An expired login goes back to the login page. */
+  const handleError = useCallback(
+    (title, error) => {
+      if (error.status === 401 && getToken()) {
+        signOut();
+        addToast('Please log in again', 'Your login has expired.', 'warning');
+      } else {
+        addToast(title, error.message, 'warning');
       }
-    } catch (err) {
-      console.warn('Session storage error:', err);
-    }
-  };
-
-  /**
-   * Unified authentication: resolves user & role strictly from the user's account record.
-   * No role input is accepted from the login form.
-   */
-  const login = useCallback(
-    ({ identifier, password, rememberMe = true }) => {
-      const cleanId = (identifier || '').trim().toLowerCase();
-      const matched = data.users.find(
-        (u) =>
-          u.email.toLowerCase() === cleanId ||
-          u.username.toLowerCase() === cleanId ||
-          (u.aliases || []).some((a) => a.toLowerCase() === cleanId)
-      );
-
-      if (!matched) {
-        return {
-          error:
-            'Account not found. Try customer@example.com, admin@example.com, or technician@example.com.',
-        };
-      }
-
-      if (password !== matched.password) {
-        return { error: 'Incorrect password. Demo password is "demo1234".' };
-      }
-
-      const sessionUser = {
-        id: matched.id,
-        name: matched.name,
-        email: matched.email,
-        role: matched.role,
-        loyaltyPoints: matched.loyaltyPoints,
-        loyaltySaved: matched.loyaltySaved,
-      };
-
-      setCurrentUser(sessionUser);
-      persistSession(sessionUser, rememberMe);
-      setActiveRoute(getDefaultRouteForRole(sessionUser.role));
-
-      const roleLabel =
-        sessionUser.role === 'admin'
-          ? 'Admin Portal'
-          : sessionUser.role === 'technician'
-            ? 'Technician & QA Portal'
-            : 'Customer Portal';
-      addToast(`Welcome back, ${sessionUser.name}`, `Signed into ${roleLabel}.`, 'success');
-      return { user: sessionUser };
     },
-    [data.users, addToast]
+    [addToast, signOut]
   );
 
-  /**
-   * Registration always creates a standard Customer account (never exposes role selection).
-   */
-  const register = useCallback(
-    ({ name, email, password }) => {
-      const cleanEmail = (email || '').trim().toLowerCase();
-      const cleanName = (name || '').trim();
-      if (!cleanName || !cleanEmail || !password) {
-        return { error: 'Please complete all required fields.' };
+  const openAccount = useCallback(async (user) => {
+    const loaded = await loadAll(user.role);
+    setData((prev) => ({ ...prev, ...loaded }));
+    setAccount(user);
+    setActiveRoute(getDefaultRouteForRole(user.role));
+  }, []);
+
+  // After a page refresh, continue with the saved login.
+  useEffect(() => {
+    if (!getToken()) return;
+    api('/auth/me')
+      .then(openAccount)
+      .catch((error) => handleError('Could not load your account', error))
+      .finally(() => setStarting(false));
+  }, [openAccount, handleError]);
+
+  const refresh = useCallback(async () => {
+    if (!account || pendingSaves.current > 0 || notesTimer.current) return;
+    const token = getToken();
+    const loaded = await loadAll(account.role);
+    if (pendingSaves.current > 0 || notesTimer.current || getToken() !== token) return;
+    setData((prev) => ({ ...prev, ...loaded }));
+  }, [account]);
+
+  // Bring in changes made by other people.
+  useEffect(() => {
+    if (!account) return undefined;
+    const update = () => {
+      if (document.hidden) return;
+      refresh().catch((error) => {
+        if (error.status === 401) handleError('', error);
+      });
+    };
+    const timer = setInterval(update, REFRESH_MS);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [account, refresh, handleError]);
+
+  const login = useCallback(
+    async ({ email, password, rememberMe = true }) => {
+      try {
+        const res = await api('/auth/login', { method: 'POST', body: { email, password } });
+        saveToken(res.token, rememberMe);
+        await openAccount(res.user);
+        addToast(`Welcome, ${res.user.name}`, 'You are signed in.', 'success');
+        return {};
+      } catch (error) {
+        saveToken(null);
+        return { error: error.message };
       }
-      const exists = data.users.some((u) => u.email.toLowerCase() === cleanEmail);
-      if (exists) {
-        return { error: 'An account with this email already exists. Please log in.' };
-      }
-
-      const newUser = {
-        id: `usr-${Date.now()}`,
-        name: cleanName,
-        username: cleanEmail.split('@')[0],
-        email: cleanEmail,
-        aliases: [],
-        password,
-        role: 'customer',
-        loyaltyPoints: 500,
-        loyaltySaved: 0,
-      };
-
-      setData((prev) => ({
-        ...prev,
-        users: [...prev.users, newUser],
-        notifications: [
-          {
-            id: `ntf-${Date.now()}`,
-            title: 'Welcome to Expert_Engines!',
-            message: `Account created for ${newUser.name}. 500 starter loyalty points added.`,
-            time: 'Just now',
-            unread: true,
-          },
-          ...prev.notifications,
-        ],
-      }));
-
-      const sessionUser = {
-        id: newUser.id,
-        name: newUser.name,
-        email: newUser.email,
-        role: 'customer',
-        loyaltyPoints: 500,
-        loyaltySaved: 0,
-      };
-      setCurrentUser(sessionUser);
-      persistSession(sessionUser, true);
-      setActiveRoute('customer-dashboard');
-      addToast('Account Created', `Welcome to Expert_Engines, ${newUser.name}!`, 'success');
-      return { user: sessionUser };
     },
-    [data.users, addToast]
+    [openAccount, addToast]
+  );
+
+  const register = useCallback(
+    async ({ name, email, password }) => {
+      try {
+        await api('/auth/register', { method: 'POST', body: { name, email, password } });
+      } catch (error) {
+        return { error: error.message };
+      }
+      return login({ email, password });
+    },
+    [login]
   );
 
   const logout = useCallback(() => {
-    setCurrentUser(null);
-    persistSession(null, true);
-    setActiveRoute('login');
+    signOut();
     addToast('Signed Out', 'You have been signed out of Expert_Engines.', 'info');
-  }, [addToast]);
+  }, [signOut, addToast]);
 
   const navigate = useCallback((route, bookingId) => {
     if (bookingId) setSelectedBookingId(bookingId);
@@ -233,300 +206,219 @@ export function AppProvider({ children }) {
   }, []);
 
   const updateDraft = useCallback((patch) => {
-    setData((prev) => ({
-      ...prev,
-      bookingDraft: { ...prev.bookingDraft, ...patch },
-    }));
+    setData((prev) => ({ ...prev, bookingDraft: { ...prev.bookingDraft, ...patch } }));
   }, []);
 
   const addVehicle = useCallback(
-    (vehicleInput) => {
-      const newVehicle = {
-        id: `veh-${Date.now()}`,
-        name: vehicleInput.name.trim(),
-        plate: vehicleInput.plate.trim().toUpperCase(),
-        fuelType: vehicleInput.fuelType,
-        odometer: Number(vehicleInput.odometer) || 0,
-        drivingHabit: vehicleInput.drivingHabit,
-        status: Number(vehicleInput.odometer) >= 45000 ? 'Service Due' : 'Healthy',
-      };
-      setData((prev) => ({
-        ...prev,
-        vehicles: [...prev.vehicles, newVehicle],
-      }));
-      pushNotification(
-        'Vehicle Added to Garage',
-        `${newVehicle.name} (${newVehicle.plate}) is now tracked by AI Service Recommendations.`
-      );
-      addToast('Vehicle Added', `${newVehicle.name} registered in My Garage.`, 'success');
-      return newVehicle;
+    async (form) => {
+      try {
+        const car = await api('/cars', {
+          method: 'POST',
+          body: {
+            make: form.make,
+            model: form.model,
+            year: Number(form.year),
+            plate_number: form.plate.trim().toUpperCase(),
+            fuel_type: form.fuelType,
+            odometer_km: Math.round(Number(form.odometer)),
+            driving_type: form.drivingType,
+          },
+        });
+        const vehicle = toVehicle(car);
+        setData((prev) => ({ ...prev, vehicles: [vehicle, ...prev.vehicles] }));
+        addToast('Vehicle Added', `${vehicle.name} registered in My Garage.`, 'success');
+        return true;
+      } catch (error) {
+        handleError('Could not add the vehicle', error);
+        return false;
+      }
     },
-    [pushNotification, addToast]
+    [addToast, handleError]
   );
 
   const updateVehicleOdometer = useCallback(
-    (vehicleId, odometer) => {
-      const km = Number(odometer);
-      setData((prev) => ({
-        ...prev,
-        vehicles: prev.vehicles.map((v) =>
-          v.id === vehicleId
-            ? { ...v, odometer: km, status: km >= 45000 ? 'Service Due' : 'Healthy' }
-            : v
-        ),
-      }));
-      pushNotification(
-        'Odometer Updated',
-        `Vehicle mileage updated to ${km.toLocaleString()} km. AI recommendations refreshed.`
-      );
-      addToast('Mileage Updated', 'AI recommendations recalculated automatically.', 'success');
-    },
-    [pushNotification, addToast]
-  );
-
-  const createBooking = useCallback(() => {
-    const draft = data.bookingDraft;
-    const vehicle = data.vehicles.find((v) => v.id === draft.vehicleId) || data.vehicles[0];
-    const pkg = SERVICE_PACKAGES.find((p) => p.id === draft.packageId) || SERVICE_PACKAGES[0];
-    const bayObj = SERVICE_BAYS.find((b) => b.name === draft.bay) || SERVICE_BAYS[0];
-
-    const hasConflict = data.bookings.some(
-      (b) =>
-        b.bay === draft.bay &&
-        b.date === draft.date &&
-        b.time === draft.time &&
-        b.status !== 'Completed' &&
-        b.status !== 'Cancelled'
-    );
-    if (hasConflict) {
-      return {
-        error: 'That time slot is already reserved for the selected bay. Please choose another slot.',
-      };
-    }
-
-    const nextSeq = 486 + Math.max(0, data.bookings.length - 4);
-    const id = `EE-2026-0${nextSeq}`;
-    const pricing = calculatePricing(pkg.price, true);
-
-    const newBooking = {
-      id,
-      invoiceId: `INV-${id}`,
-      customerName: currentUser?.name || 'Lumini Peiris',
-      customerEmail: currentUser?.email || 'customer@example.com',
-      vehicleId: vehicle.id,
-      vehicleName: vehicle.name,
-      plate: vehicle.plate,
-      packageId: pkg.id,
-      serviceName: pkg.name,
-      date: draft.date,
-      time: draft.time,
-      bay: draft.bay,
-      technician: bayObj.defaultTech,
-      status: 'Assigned',
-      paymentMethod: draft.paymentMethod,
-      subtotal: pricing.subtotal,
-      discount: pricing.discount,
-      vat: pricing.vat,
-      total: pricing.total,
-      notes: (draft.notes || '').trim() || 'Standard customer booking — full walk-around check.',
-      techTasks: TECH_CHECKLIST_TEMPLATE.map((label) => ({ label, done: false })),
-      qaChecks: QA_CHECKLIST_TEMPLATE.map((label, idx) => ({
-        id: idx + 1,
-        label,
-        status: 'Pending',
-      })),
-      inspectorNotes: 'Scheduled for bay service & 10-point QA sign-off.',
-    };
-
-    const earnedPoints = Math.round(pricing.total / 100);
-
-    setData((prev) => ({
-      ...prev,
-      bookings: [newBooking, ...prev.bookings],
-      extraWeeklyRevenue: (prev.extraWeeklyRevenue || 0) + pricing.net,
-      bookingDraft: { ...prev.bookingDraft, notes: '' },
-      users: prev.users.map((u) =>
-        u.id === currentUser?.id
-          ? {
-              ...u,
-              loyaltyPoints: (u.loyaltyPoints || 0) + earnedPoints,
-              loyaltySaved: (u.loyaltySaved || 0) + pricing.discount,
-            }
-          : u
-      ),
-    }));
-
-    if (currentUser) {
-      const updatedUser = {
-        ...currentUser,
-        loyaltyPoints: (currentUser.loyaltyPoints || 0) + earnedPoints,
-        loyaltySaved: (currentUser.loyaltySaved || 0) + pricing.discount,
-      };
-      setCurrentUser(updatedUser);
-      persistSession(updatedUser, Boolean(localStorage.getItem(SESSION_KEY)));
-    }
-
-    setSelectedBookingId(newBooking.id);
-    setActiveRoute('booking-confirmation');
-    pushNotification(
-      'Booking Confirmed!',
-      `${newBooking.id} (${pkg.name}) reserved for ${vehicle.name} on ${draft.date} at ${draft.time}.`
-    );
-    addToast('Booking Confirmed', `Reference ${newBooking.id} created.`, 'success');
-    return { booking: newBooking };
-  }, [data, currentUser, pushNotification, addToast]);
-
-  const updateBooking = useCallback(
-    (bookingId, patch, notifTitle, notifMessage) => {
-      setData((prev) => ({
-        ...prev,
-        bookings: prev.bookings.map((b) => (b.id === bookingId ? { ...b, ...patch } : b)),
-      }));
-      if (notifTitle && notifMessage) {
-        pushNotification(notifTitle, notifMessage);
+    async (vehicle, odometer) => {
+      try {
+        const { id, user_id: owner, created_at: created, ...details } = vehicle.car;
+        const car = await api(`/cars/${id}`, {
+          method: 'PUT',
+          body: { ...details, odometer_km: Math.round(Number(odometer)) },
+        });
+        setData((prev) => ({
+          ...prev,
+          vehicles: prev.vehicles.map((v) => (v.id === id ? toVehicle(car) : v)),
+        }));
+        addToast('Mileage Updated', 'Your recommendations are being checked again.', 'success');
+        return true;
+      } catch (error) {
+        handleError('Could not update the mileage', error);
+        return false;
       }
     },
-    [pushNotification]
+    [addToast, handleError]
   );
 
-  const toggleTechTask = useCallback((bookingId, taskIndex) => {
+  const createBooking = useCallback(
+    async (carId) => {
+      const { packageId, bay, date, time, paymentMethod, notes } = data.bookingDraft;
+      try {
+        const booking = await api('/bookings', {
+          method: 'POST',
+          body: { carId, packageId, bay, date, time, paymentMethod, notes },
+        });
+        setData((prev) => ({
+          ...prev,
+          bookings: [booking, ...prev.bookings],
+          bookingDraft: { ...prev.bookingDraft, notes: '' },
+        }));
+        navigate('booking-confirmation', booking.id);
+        addToast('Booking Confirmed', `Reference ${booking.id} created.`, 'success');
+        refresh().catch(() => {}); // brings in the new notification
+        return true;
+      } catch (error) {
+        handleError('Booking not made', error);
+        return false;
+      }
+    },
+    [data.bookingDraft, navigate, addToast, handleError, refresh]
+  );
+
+  const showBooking = useCallback((booking) => {
     setData((prev) => ({
       ...prev,
-      bookings: prev.bookings.map((b) => {
-        if (b.id !== bookingId) return b;
-        const techTasks = b.techTasks.map((t, idx) =>
-          idx === taskIndex ? { ...t, done: !t.done } : t
-        );
-        return { ...b, techTasks };
-      }),
+      bookings: prev.bookings.map((b) => (b.id === booking.id ? booking : b)),
     }));
   }, []);
 
-  const moveBookingToInProgress = useCallback(
-    (bookingId) => {
-      updateBooking(
-        bookingId,
-        { status: 'In Progress' },
-        'Service Started',
-        `${bookingId} moved to In Progress in the service bay.`
+  /** Saves a staff change. Returns the saved booking, or null if it failed. */
+  const updateBooking = useCallback(
+    async (bookingId, changes) => {
+      pendingSaves.current += 1;
+      let saved = null;
+      let failure = null;
+      const save = saveQueue.current.then(() =>
+        api(`/bookings/${bookingId}`, { method: 'PATCH', body: changes })
       );
-      addToast('Job Started', `${bookingId} is now In Progress.`, 'success');
+      saveQueue.current = save.catch(() => {});
+      try {
+        saved = await save;
+      } catch (error) {
+        failure = error;
+      }
+      pendingSaves.current -= 1;
+      if (failure) {
+        handleError('Change not saved', failure);
+        refresh().catch(() => {}); // show what is really saved
+      }
+      return saved;
     },
-    [updateBooking, addToast]
+    [handleError, refresh]
+  );
+
+  /** Like updateBooking, but also shows the saved result and a message. */
+  const changeBooking = useCallback(
+    async (bookingId, changes, title, message) => {
+      const saved = await updateBooking(bookingId, changes);
+      if (!saved) return false;
+      showBooking(saved);
+      addToast(title, message, 'success');
+      return true;
+    },
+    [updateBooking, showBooking, addToast]
+  );
+
+  const toggleTechTask = useCallback(
+    (booking, taskIndex) => {
+      const techTasks = booking.techTasks.map((t, i) => (i === taskIndex ? { ...t, done: !t.done } : t));
+      showBooking({ ...booking, techTasks });
+      updateBooking(booking.id, { techTasks: techTasks.map((t) => t.done) });
+    },
+    [showBooking, updateBooking]
+  );
+
+  const updateQACheckpoint = useCallback(
+    (booking, checkpointId, status) => {
+      const qaChecks = booking.qaChecks.map((c) => (c.id === checkpointId ? { ...c, status } : c));
+      showBooking({ ...booking, qaChecks });
+      updateBooking(booking.id, { qaChecks: qaChecks.map((c) => c.status) });
+    },
+    [showBooking, updateBooking]
+  );
+
+  /** Shows the typed notes at once, and saves them when typing pauses. */
+  const updateQANotes = useCallback(
+    (booking, inspectorNotes) => {
+      showBooking({ ...booking, inspectorNotes });
+      clearTimeout(notesTimer.current);
+      notesTimer.current = setTimeout(() => {
+        notesTimer.current = null;
+        updateBooking(booking.id, { inspectorNotes });
+      }, NOTES_SAVE_DELAY_MS);
+    },
+    [showBooking, updateBooking]
+  );
+
+  const moveBookingToInProgress = useCallback(
+    (id) => changeBooking(id, { status: 'In Progress' }, 'Job Started', `${id} is now In Progress.`),
+    [changeBooking]
   );
 
   const moveBookingToQA = useCallback(
-    (bookingId) => {
-      setData((prev) => ({
-        ...prev,
-        bookings: prev.bookings.map((b) =>
-          b.id === bookingId
-            ? {
-                ...b,
-                status: 'QA Review',
-                techTasks: b.techTasks.map((t) => ({ ...t, done: true })),
-              }
-            : b
-        ),
-      }));
-      setSelectedBookingId(bookingId);
-      pushNotification(
+    (booking) => {
+      setSelectedBookingId(booking.id);
+      return changeBooking(
+        booking.id,
+        { status: 'QA Review' },
         'Moved to QA Review',
-        `${bookingId} completed bay tasks and entered 10-point QA sign-off.`
+        `${booking.id} is ready for the 10-point QA inspection.`
       );
-      addToast('Moved to QA Review', `${bookingId} ready for 10-point QA inspection.`, 'success');
     },
-    [pushNotification, addToast]
+    [changeBooking]
   );
 
-  const updateQACheckpoint = useCallback((bookingId, checkpointId, status) => {
-    setData((prev) => ({
-      ...prev,
-      bookings: prev.bookings.map((b) => {
-        if (b.id !== bookingId) return b;
-        const qaChecks = b.qaChecks.map((cp) =>
-          cp.id === checkpointId ? { ...cp, status } : cp
-        );
-        return { ...b, qaChecks };
-      }),
-    }));
-  }, []);
-
-  const updateQANotes = useCallback((bookingId, inspectorNotes) => {
-    setData((prev) => ({
-      ...prev,
-      bookings: prev.bookings.map((b) =>
-        b.id === bookingId ? { ...b, inspectorNotes } : b
-      ),
-    }));
-  }, []);
-
   const approveAndReleaseQA = useCallback(
-    (bookingId) => {
-      const booking = data.bookings.find((b) => b.id === bookingId);
-      if (!booking) return { error: 'Booking not found.' };
-
-      const incompleteTasks = booking.techTasks.filter((t) => !t.done).length;
-      if (incompleteTasks > 0) {
-        return {
-          error: `Complete all ${booking.techTasks.length} bay service tasks before release (${incompleteTasks} remaining).`,
-        };
-      }
-
-      const flagged = booking.qaChecks.filter((c) => c.status === 'Flag').length;
-      if (flagged > 0) {
-        return {
-          error: `Cannot release vehicle while ${flagged} QA checkpoint(s) are flagged.`,
-        };
-      }
-
-      setData((prev) => ({
-        ...prev,
-        bookings: prev.bookings.map((b) =>
-          b.id === bookingId
-            ? {
-                ...b,
-                status: 'Completed',
-                qaChecks: b.qaChecks.map((c) => ({ ...c, status: 'Pass' })),
-              }
-            : b
-        ),
-      }));
-
-      pushNotification(
-        'QA Approved & Vehicle Released',
-        `${booking.id} (${booking.vehicleName}) passed 10/10 QA inspection and is ready for pickup.`
-      );
-      addToast('Vehicle Released', `${booking.id} marked Completed across all portals.`, 'success');
-      return { booking };
-    },
-    [data.bookings, pushNotification, addToast]
+    (id) => changeBooking(id, { status: 'Completed' }, 'Vehicle Released', `${id} is completed.`),
+    [changeBooking]
   );
 
   const returnQAForRework = useCallback(
-    (bookingId) => {
-      const booking = data.bookings.find((b) => b.id === bookingId);
-      if (!booking) return;
-      const reworkNote = booking.inspectorNotes
-        ? `Rework Note: ${booking.inspectorNotes}`
-        : 'Returned to bay for corrective rework.';
-      updateBooking(
-        bookingId,
-        { status: 'In Progress', notes: reworkNote },
-        'Returned for Rework',
-        `${booking.id} moved back to In Progress for technician rework.`
-      );
-      addToast('Returned to Service Queue', `${booking.id} reopened as In Progress.`, 'warning');
-    },
-    [data.bookings, updateBooking, addToast]
+    (booking) =>
+      changeBooking(
+        booking.id,
+        {
+          status: 'In Progress',
+          notes: booking.inspectorNotes
+            ? `Rework Note: ${booking.inspectorNotes}`.slice(0, 1000)
+            : 'Returned to bay for corrective rework.',
+        },
+        'Returned to Service Queue',
+        `${booking.id} reopened as In Progress.`
+      ),
+    [changeBooking]
   );
 
-  const resetDemoData = useCallback(() => {
-    const fresh = createInitialState();
-    setData(fresh);
-    setSelectedBookingId('EE-2026-0481');
-    addToast('Demo Data Reset', 'All bookings, vehicles, and checklists restored.', 'info');
-  }, [addToast]);
+  const markAllNotificationsRead = useCallback(async () => {
+    try {
+      await api('/notifications/read', { method: 'POST' });
+      setData((prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((n) => ({ ...n, unread: false })),
+      }));
+    } catch (error) {
+      handleError('Could not update notifications', error);
+    }
+  }, [handleError]);
+
+  // Points: 500 to start, plus 1 for every LKR 100 of bookings that were not cancelled.
+  const currentUser = useMemo(() => {
+    if (!account) return null;
+    const counted = data.bookings.filter((b) => b.status !== 'Cancelled');
+    return {
+      ...account,
+      loyaltyPoints: 500 + counted.reduce((sum, b) => sum + Math.round(b.total / 100), 0),
+      loyaltySaved: counted.reduce((sum, b) => sum + b.discount, 0),
+    };
+  }, [account, data.bookings]);
 
   const selectedBooking = useMemo(
     () => data.bookings.find((b) => b.id === selectedBookingId) || data.bookings[0],
@@ -541,8 +433,8 @@ export function AppProvider({ children }) {
   const value = {
     data,
     currentUser,
+    starting,
     activeRoute,
-    selectedBookingId,
     selectedBooking,
     pendingQACount,
     toasts,
@@ -555,7 +447,7 @@ export function AppProvider({ children }) {
     addVehicle,
     updateVehicleOdometer,
     createBooking,
-    updateBooking,
+    changeBooking,
     toggleTechTask,
     moveBookingToInProgress,
     moveBookingToQA,
@@ -564,7 +456,6 @@ export function AppProvider({ children }) {
     approveAndReleaseQA,
     returnQAForRework,
     markAllNotificationsRead,
-    resetDemoData,
     addToast,
     dismissToast,
   };

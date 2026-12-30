@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import AppShell from '../components/AppShell';
+import EmptyState from '../components/EmptyState';
 import StatusBadge from '../components/StatusBadge';
 import Modal from '../components/Modal';
 
@@ -27,7 +28,6 @@ export default function TechnicianDashboard() {
     updateQANotes,
     approveAndReleaseQA,
     returnQAForRework,
-    addToast,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState('jobs'); // 'jobs' | 'qa'
@@ -35,16 +35,16 @@ export default function TechnicianDashboard() {
   const [statusFilter, setStatusFilter] = useState('All');
   const [detailBookingId, setDetailBookingId] = useState(null);
 
-  const techName = currentUser?.name || 'Nimal Fernando';
+  const techName = currentUser.name;
 
   const scopedBookings = useMemo(() => {
     const base =
       scope === 'mine'
-        ? data.bookings.filter((b) => b.technician === techName)
+        ? data.bookings.filter((b) => b.technicianId === currentUser.id)
         : data.bookings;
     if (statusFilter === 'All') return base;
     return base.filter((b) => b.status === statusFilter);
-  }, [data.bookings, scope, techName, statusFilter]);
+  }, [data.bookings, scope, currentUser.id, statusFilter]);
 
   const activeJobsCount = data.bookings.filter(
     (b) => b.status === 'Assigned' || b.status === 'In Progress'
@@ -67,13 +67,6 @@ export default function TechnicianDashboard() {
   const openQAFor = (bookingId) => {
     setSelectedBookingId(bookingId);
     setActiveTab('qa');
-  };
-
-  const handleApproveQA = (bookingId) => {
-    const res = approveAndReleaseQA(bookingId);
-    if (res.error) {
-      addToast('QA Sign-Off Blocked', res.error, 'danger');
-    }
   };
 
   return (
@@ -264,7 +257,7 @@ export default function TechnicianDashboard() {
                       </div>
 
                       <div className="mt-3 p-3 rounded-xl bg-surface-warm border border-brand-100 text-xs text-ink-secondary">
-                        <strong>Notes:</strong> {b.notes}
+                        <strong>Notes:</strong> {b.notes || 'None'}
                       </div>
 
                       {/* Bay Task Progress */}
@@ -289,7 +282,7 @@ export default function TechnicianDashboard() {
                             <button
                               key={task.label}
                               type="button"
-                              onClick={() => toggleTechTask(b.id, idx)}
+                              onClick={() => toggleTechTask(b, idx)}
                               className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-semibold text-left transition ${
                                 task.done
                                   ? 'bg-[#EAF7F0] border-[#C6EBD7] text-[#147048]'
@@ -327,7 +320,7 @@ export default function TechnicianDashboard() {
                         <button
                           type="button"
                           onClick={() => {
-                            moveBookingToQA(b.id);
+                            moveBookingToQA(b);
                             setActiveTab('qa');
                           }}
                           className="flex-1 py-2.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-brand transition inline-flex items-center justify-center gap-1.5"
@@ -372,6 +365,9 @@ export default function TechnicianDashboard() {
       )}
 
       {/* TAB 2: INTEGRATED 10-POINT QA INSPECTION & SIGN-OFF */}
+      {activeTab === 'qa' && !selectedBooking && (
+        <EmptyState title="No jobs yet" message="Bookings will show here when customers make them." />
+      )}
       {activeTab === 'qa' && selectedBooking && (
         <div className="space-y-5">
           {/* Booking Switcher Bar */}
@@ -415,7 +411,7 @@ export default function TechnicianDashboard() {
                     <button
                       key={task.label}
                       type="button"
-                      onClick={() => toggleTechTask(selectedBooking.id, idx)}
+                      onClick={() => toggleTechTask(selectedBooking, idx)}
                       className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition ${
                         task.done
                           ? 'bg-[#EAF7F0] border-[#C6EBD7] text-[#147048]'
@@ -467,7 +463,7 @@ export default function TechnicianDashboard() {
                             <button
                               key={st}
                               type="button"
-                              onClick={() => updateQACheckpoint(selectedBooking.id, cp.id, st)}
+                              onClick={() => updateQACheckpoint(selectedBooking, cp.id, st)}
                               className={`px-2.5 py-1 rounded-md text-xs font-semibold transition ${
                                 active ? activeCls : 'text-neutral-600 hover:text-ink'
                               }`}
@@ -547,8 +543,9 @@ export default function TechnicianDashboard() {
                   </label>
                   <textarea
                     rows={3}
+                    maxLength={1000}
                     value={selectedBooking.inspectorNotes}
-                    onChange={(e) => updateQANotes(selectedBooking.id, e.target.value)}
+                    onChange={(e) => updateQANotes(selectedBooking, e.target.value)}
                     placeholder="Add diagnostic findings or release notes..."
                     className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
                   />
@@ -557,7 +554,7 @@ export default function TechnicianDashboard() {
                 <div className="space-y-2.5 pt-1">
                   <button
                     type="button"
-                    onClick={() => handleApproveQA(selectedBooking.id)}
+                    onClick={() => approveAndReleaseQA(selectedBooking.id)}
                     className="w-full py-2.5 rounded-xl bg-[#147048] hover:bg-[#0f5c3a] text-white text-xs font-semibold transition flex items-center justify-center gap-1.5"
                   >
                     <CheckCircle2 className="w-4 h-4" />
@@ -566,7 +563,7 @@ export default function TechnicianDashboard() {
                   <button
                     type="button"
                     onClick={() => {
-                      returnQAForRework(selectedBooking.id);
+                      returnQAForRework(selectedBooking);
                       setActiveTab('jobs');
                     }}
                     className="w-full py-2.5 rounded-xl border border-red-200 hover:bg-red-50 text-red-600 text-xs font-semibold transition flex items-center justify-center gap-1.5"
@@ -602,7 +599,7 @@ export default function TechnicianDashboard() {
             </div>
 
             <div className="p-3.5 rounded-xl bg-surface-warm border border-brand-100 text-xs text-ink-secondary">
-              <strong>Customer &amp; Bay Notes:</strong> {detailBooking.notes}
+              <strong>Customer &amp; Bay Notes:</strong> {detailBooking.notes || 'None'}
             </div>
 
             <div>
@@ -612,7 +609,7 @@ export default function TechnicianDashboard() {
                   <button
                     key={t.label}
                     type="button"
-                    onClick={() => toggleTechTask(detailBooking.id, idx)}
+                    onClick={() => toggleTechTask(detailBooking, idx)}
                     className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between ${
                       t.done
                         ? 'bg-[#EAF7F0] border-[#C6EBD7] text-[#147048]'

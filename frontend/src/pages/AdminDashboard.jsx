@@ -4,16 +4,12 @@ import { useApp } from '../context/AppContext';
 import AppShell from '../components/AppShell';
 import StatusBadge from '../components/StatusBadge';
 import Modal from '../components/Modal';
-import {
-  BOOKING_STATUSES,
-  SERVICE_BAYS,
-  TECHNICIANS,
-  WEEKLY_REVENUE_BASE,
-} from '../data/seedData';
-import { formatLKR } from '../utils/formatters';
+import { BOOKING_STATUSES, SERVICE_BAYS, TIME_SLOTS } from '../data/seedData';
+import { formatLKR, getToday } from '../utils/formatters';
+import { getBayLoad, getWeeklyRevenue } from '../utils/adminStats';
 
 export default function AdminDashboard() {
-  const { data, pendingQACount, updateBooking, addToast } = useApp();
+  const { data, pendingQACount, changeBooking } = useApp();
   const [qaDrawerOpen, setQaDrawerOpen] = useState(false);
 
   const statusCounts = useMemo(() => {
@@ -31,19 +27,16 @@ export default function AdminDashboard() {
     return counts;
   }, [data.bookings]);
 
-  const activeBookings = data.bookings.filter(
-    (b) => b.status !== 'Completed' && b.status !== 'Cancelled'
-  ).length;
-  const activeBays = Math.min(8, 2 + activeBookings);
-  const bayUtilPct = Math.round((activeBays / 8) * 100);
-  const weeklyRevenue = 194800 + (data.extraWeeklyRevenue || 0);
-
-  const chartData = WEEKLY_REVENUE_BASE.map((item) =>
-    item.day === 'Mon'
-      ? { ...item, amount: item.amount + (data.extraWeeklyRevenue || 0) }
-      : item
-  );
-  const maxRevenue = Math.max(...chartData.map((d) => d.amount), 100000);
+  const today = getToday();
+  const busyBays = new Set(
+    data.bookings.filter((b) => ['In Progress', 'QA Review'].includes(b.status)).map((b) => b.bay)
+  ).size;
+  const revenue = getWeeklyRevenue(data.bookings, today);
+  const maxRevenue = Math.max(...revenue.days.map((d) => d.amount), 1);
+  const changeLabel =
+    revenue.change === null
+      ? 'Nothing last week to compare with'
+      : `${revenue.change >= 0 ? '+' : ''}${revenue.change}% compared with last week`;
 
   const qaQueueBookings = data.bookings.filter((b) => b.status === 'QA Review');
 
@@ -64,7 +57,7 @@ export default function AdminDashboard() {
           <div className="font-display text-2xl font-extrabold text-ink">
             {data.bookings.length}
           </div>
-          <div className="text-xs text-ink-muted font-medium mt-1">Current demo records</div>
+          <div className="text-xs text-ink-muted font-medium mt-1">All saved bookings</div>
         </div>
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
@@ -74,8 +67,8 @@ export default function AdminDashboard() {
               <Wrench className="w-4 h-4" />
             </span>
           </div>
-          <div className="font-display text-2xl font-extrabold text-ink">{activeBays} / 8</div>
-          <div className="text-xs text-[#147048] font-medium mt-1">{bayUtilPct}% utilization</div>
+          <div className="font-display text-2xl font-extrabold text-ink">{busyBays} / {SERVICE_BAYS.length}</div>
+          <div className="text-xs text-[#147048] font-medium mt-1">Working on a car right now</div>
         </div>
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
@@ -86,9 +79,9 @@ export default function AdminDashboard() {
             </span>
           </div>
           <div className="font-display text-2xl font-extrabold text-ink font-mono">
-            {formatLKR(weeklyRevenue)}
+            {formatLKR(revenue.total)}
           </div>
-          <div className="text-xs text-[#147048] font-medium mt-1">+9.2% target exceeded</div>
+          <div className="text-xs text-ink-muted font-medium mt-1">{changeLabel}</div>
         </div>
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
@@ -111,7 +104,7 @@ export default function AdminDashboard() {
           <div>
             <h2 className="text-base font-bold text-ink">Live Operations &amp; Booking Control</h2>
             <p className="text-xs text-ink-muted mt-0.5">
-              Change status or assign technicians — updates propagate instantly across all portals
+              Change status or assign technicians — everyone sees the change
             </p>
             {/* Status Count Summary Strip matching V2 Page 3 */}
             <div className="flex items-center gap-2 flex-wrap mt-3">
@@ -166,22 +159,24 @@ export default function AdminDashboard() {
                   </td>
                   <td className="py-3.5 px-4">
                     <select
-                      value={b.technician}
+                      value={b.technicianId || ''}
                       onChange={(e) => {
-                        const tech = e.target.value;
-                        updateBooking(
+                        const tech = data.technicians.find((t) => t.id === e.target.value);
+                        changeBooking(
                           b.id,
-                          { technician: tech },
-                          'Technician Reassigned',
-                          `${b.id} assigned to ${tech}.`
+                          { technicianId: tech.id },
+                          'Technician Updated',
+                          `${b.id} assigned to ${tech.name}.`
                         );
-                        addToast('Technician Updated', `${b.id} assigned to ${tech}.`, 'success');
                       }}
                       className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-ink focus:outline-none focus:border-brand-600"
                     >
-                      {TECHNICIANS.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
+                      <option value="" disabled>
+                        Not assigned yet
+                      </option>
+                      {data.technicians.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
                         </option>
                       ))}
                     </select>
@@ -193,13 +188,7 @@ export default function AdminDashboard() {
                         value={b.status}
                         onChange={(e) => {
                           const st = e.target.value;
-                          updateBooking(
-                            b.id,
-                            { status: st },
-                            'Status Updated by Admin',
-                            `${b.id} status changed to "${st}".`
-                          );
-                          addToast('Status Synced', `${b.id} updated to ${st}.`, 'success');
+                          changeBooking(b.id, { status: st }, 'Status Updated', `${b.id} is now ${st}.`);
                         }}
                         className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-ink focus:outline-none focus:border-brand-600"
                       >
@@ -227,15 +216,12 @@ export default function AdminDashboard() {
         <div className="lg:col-span-7 bg-white border border-neutral-200 rounded-2xl shadow-card overflow-hidden">
           <div className="px-5 py-4 border-b border-neutral-100 flex items-center justify-between">
             <h3 className="text-base font-bold text-ink">Weekly Service Revenue Trend</h3>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EAF7F0] text-[#147048] text-xs font-semibold">
-              <span className="w-1.5 h-1.5 rounded-full bg-current" />
-              +9.2%
-            </span>
+            <span className="text-xs font-semibold text-ink-muted">Monday to Sunday</span>
           </div>
           <div className="p-6">
             <div className="h-56 flex items-end justify-between gap-3 sm:gap-4 pt-6">
-              {chartData.map((d) => {
-                const pct = Math.max(18, Math.round((d.amount / maxRevenue) * 100));
+              {revenue.days.map((d) => {
+                const pct = Math.max(2, Math.round((d.amount / maxRevenue) * 85));
                 return (
                   <div
                     key={d.day}
@@ -243,11 +229,11 @@ export default function AdminDashboard() {
                     title={`${d.day}: ${formatLKR(d.amount)}`}
                   >
                     <span className="text-[11px] font-mono font-bold text-ink-muted">
-                      {Math.round(d.amount / 1000)}k
+                      {(d.amount / 1000).toFixed(1).replace('.0', '')}k
                     </span>
                     <div
                       className={`w-full max-w-[44px] rounded-t-lg rounded-b transition-all duration-300 group-hover:brightness-110 ${
-                        d.peak ? 'bg-brand-500' : 'bg-terracotta'
+                        d.amount === maxRevenue ? 'bg-brand-500' : 'bg-terracotta'
                       }`}
                       style={{ height: `${pct}%` }}
                     />
@@ -263,22 +249,19 @@ export default function AdminDashboard() {
         <div className="lg:col-span-5 bg-white border border-neutral-200 rounded-2xl shadow-card overflow-hidden">
           <div className="px-5 py-4 border-b border-neutral-100 flex items-center justify-between">
             <h3 className="text-base font-bold text-ink">Service Bay Utilization</h3>
-            <span className="text-xs font-semibold text-ink-muted">Live Bay Load</span>
+            <span className="text-xs font-semibold text-ink-muted">Times booked today</span>
           </div>
           <div className="p-6 space-y-5">
             {SERVICE_BAYS.map((bay) => {
-              const activeOnBay = data.bookings.filter(
-                (b) =>
-                  b.bay === bay.name &&
-                  b.status !== 'Completed' &&
-                  b.status !== 'Cancelled'
-              ).length;
-              const pct = Math.min(98, bay.baseUtil + activeOnBay * 8);
+              const booked = getBayLoad(data.bookings, bay, today);
+              const pct = Math.round((booked / TIME_SLOTS.length) * 100);
               return (
-                <div key={bay.name}>
+                <div key={bay}>
                   <div className="flex items-center justify-between text-xs font-semibold mb-2">
-                    <span className="text-ink">{bay.name}</span>
-                    <span className="font-mono text-ink-secondary">{pct}%</span>
+                    <span className="text-ink">{bay}</span>
+                    <span className="font-mono text-ink-secondary">
+                      {booked} of {TIME_SLOTS.length} ({pct}%)
+                    </span>
                   </div>
                   <div className="w-full h-2.5 rounded-full bg-neutral-100 overflow-hidden">
                     <div

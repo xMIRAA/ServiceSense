@@ -10,9 +10,13 @@ import TechnicianDashboard from './pages/TechnicianDashboard';
 import ToastContainer from './components/ToastContainer';
 
 export default function App() {
-  const { currentUser, activeRoute } = useApp();
+  const { currentUser, activeRoute, starting } = useApp();
 
   const renderPage = () => {
+    if (starting) {
+      return <p className="p-10 text-center text-sm text-ink-muted">Loading your account…</p>;
+    }
+
     if (!currentUser) {
       return <LoginPage />;
     }

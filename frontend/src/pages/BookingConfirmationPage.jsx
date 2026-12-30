@@ -2,12 +2,24 @@ import React from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import AppShell from '../components/AppShell';
+import EmptyState from '../components/EmptyState';
 import StatusBadge from '../components/StatusBadge';
 
 export default function BookingConfirmationPage() {
   const { selectedBooking: b, navigate } = useApp();
 
-  if (!b) return null;
+  if (!b) {
+    return (
+      <AppShell title="Booking Confirmation">
+        <EmptyState
+          title="No bookings yet"
+          message="Book your first service to see it here."
+          actionLabel="Book a Service"
+          onAction={() => navigate('book-service')}
+        />
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell
@@ -28,8 +40,8 @@ export default function BookingConfirmationPage() {
 
           <h2 className="text-2xl sm:text-3xl font-extrabold text-ink">Booking Confirmed!</h2>
           <p className="text-sm text-ink-muted max-w-md mx-auto mt-2">
-            Your service bay is reserved at Expert_Engines. Confirmation details have been sent to{' '}
-            <strong className="text-ink">{b.customerEmail}</strong>.
+            Your service bay is reserved at Expert_Engines. You can find these details on your
+            dashboard at any time.
           </p>
 
           <div className="my-6 px-5 py-4 rounded-2xl bg-surface-warm border border-brand-100 flex items-center justify-between gap-4 flex-wrap text-left">
