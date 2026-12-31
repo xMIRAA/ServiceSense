@@ -2,47 +2,12 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const pool = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const createUser = require('../lib/createUser');
 
 const router = express.Router();
 
-// Passwords are hashed with bcrypt inside the database (pgcrypto), because hashing here is
-// too slow for Cloudflare's free plan. Hashes made earlier with bcryptjs still work.
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-router.post('/register', async (req, res) => {
-  const { name, email, password } = req.body ?? {};
-
-  if (
-    typeof name !== 'string' ||
-    !name.trim() ||
-    typeof email !== 'string' ||
-    !emailPattern.test(email.trim()) ||
-    typeof password !== 'string' ||
-    password.length < 8
-  ) {
-    return res.status(400).json({ error: 'Invalid registration details' });
-  }
-
-  const normalizedEmail = email.trim().toLowerCase();
-
-  try {
-    const result = await pool.query(
-      `INSERT INTO users (name, email, password_hash, role)
-       VALUES ($1, $2, crypt($3, gen_salt('bf', 10)), $4)
-       RETURNING id, name, email, role`,
-      [name.trim(), normalizedEmail, password, 'customer'],
-    );
-
-    return res.status(201).json({ user: result.rows[0] });
-  } catch (error) {
-    if (error.code === '23505') {
-      return res.status(409).json({ error: 'Email is already registered' });
-    }
-
-    console.error('Registration failed:', error);
-    return res.status(500).json({ error: 'Server error' });
-  }
-});
+// Everyone who signs up is a customer. Technicians are added by the admin (POST /technicians).
+router.post('/register', (req, res) => createUser(req, res, 'customer'));
 
 router.post('/login', async (req, res) => {
   const { email, password } = req.body ?? {};

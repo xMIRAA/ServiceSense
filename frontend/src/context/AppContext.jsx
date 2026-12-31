@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { api, getToken, saveToken } from '../utils/api';
 import { getToday } from '../utils/formatters';
 
-const REFRESH_MS = 30000;
+const REFRESH_MS = 15000;
 const NOTES_SAVE_DELAY_MS = 700;
 
 // Older versions kept everything, including passwords, in the browser. Remove that.
@@ -160,9 +160,11 @@ export function AppProvider({ children }) {
     };
     const timer = setInterval(update, REFRESH_MS);
     document.addEventListener('visibilitychange', update);
+    window.addEventListener('focus', update);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('focus', update);
     };
   }, [account, refresh, handleError]);
 
@@ -327,6 +329,25 @@ export function AppProvider({ children }) {
     [updateBooking, showBooking, addToast]
   );
 
+  /** Admin only: makes a login for a new technician. */
+  const addTechnician = useCallback(
+    async ({ name, email, password }) => {
+      try {
+        const { user } = await api('/technicians', { method: 'POST', body: { name, email, password } });
+        setData((prev) => ({
+          ...prev,
+          technicians: [...prev.technicians, user].sort((a, b) => a.name.localeCompare(b.name)),
+        }));
+        addToast('Technician Added', `${user.name} can log in now.`, 'success');
+        return {};
+      } catch (error) {
+        if (error.status === 401) handleError('', error);
+        return { error: error.message };
+      }
+    },
+    [addToast, handleError]
+  );
+
   const toggleTechTask = useCallback(
     (booking, taskIndex) => {
       const techTasks = booking.techTasks.map((t, i) => (i === taskIndex ? { ...t, done: !t.done } : t));
@@ -448,6 +469,7 @@ export function AppProvider({ children }) {
     updateVehicleOdometer,
     createBooking,
     changeBooking,
+    addTechnician,
     toggleTechTask,
     moveBookingToInProgress,
     moveBookingToQA,

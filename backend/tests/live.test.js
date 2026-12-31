@@ -90,14 +90,15 @@ test('a new customer starts with nothing', async () => {
 });
 
 let booking;
-test('a booking is saved with the right price, time and technician', async () => {
+test('a new booking has the right price and time, and waits for the admin', async () => {
   const res = await call('ann', 'POST', '/bookings', order());
   assert.equal(res.status, 201);
   booking = res.body;
   assert.match(booking.id, /^EE-\d{4}-\d{4}$/);
   assert.deepEqual([booking.subtotal, booking.discount, booking.vat, booking.total], [24500, 1500, 1840, 24840]);
-  assert.deepEqual([booking.date, booking.time, booking.status, booking.technician], [inDays(5), '10:00 AM', 'Assigned', 'tina']);
+  assert.deepEqual([booking.date, booking.time, booking.status, booking.technician], [inDays(5), '10:00 AM', 'Pending', 'Not assigned yet']);
   assert.equal(booking.vehicleName, 'Toyota Prius 2021');
+  assert.ok((await call('adam', 'GET', '/notifications')).body.some((n) => n.title === 'New Booking' && n.message.startsWith(booking.id)));
 });
 
 test('customers see only their own bookings, staff see all', async () => {
@@ -135,6 +136,79 @@ test('only staff can change a booking, and only the parts of their job', async (
   assert.equal((await call('adam', 'PATCH', '/bookings/EE-2026-999999', { status: 'Assigned' })).status, 404);
   assert.equal((await call('adam', 'GET', '/technicians')).body.some((t) => t.name === 'tina'), true);
   assert.equal((await call('ann', 'GET', '/technicians')).status, 403);
+});
+
+test('only the admin can add a technician, and nobody can choose their own role', async () => {
+  const login = { email: `new-tech-${id}@example.com`, password: 'first-password' };
+  const details = { name: 'New Tech', ...login };
+  assert.equal((await call(null, 'POST', '/technicians', details)).status, 401);
+  assert.equal((await call('ann', 'POST', '/technicians', details)).status, 403);
+  assert.equal((await call('tina', 'POST', '/technicians', details)).status, 403);
+  assert.equal((await call('adam', 'POST', '/technicians', { ...details, password: 'short' })).status, 400);
+
+  const added = await call('adam', 'POST', '/technicians', { ...details, role: 'admin' });
+  assert.equal(added.status, 201);
+  assert.equal(added.body.user.role, 'technician');
+  assert.equal(added.body.user.password_hash, undefined);
+  assert.equal((await call('adam', 'POST', '/technicians', details)).status, 409);
+  assert.equal((await call(null, 'POST', '/auth/login', login)).body.user.role, 'technician');
+  assert.ok((await call('adam', 'GET', '/technicians')).body.some((t) => t.email === login.email));
+
+  for (const role of ['technician', 'admin']) {
+    const signup = await call(null, 'POST', '/auth/register', { name: 'Sneaky', email: `sneaky-${role}-${id}@example.com`, password: 'long-password', role });
+    assert.equal(signup.body.user.role, 'customer');
+  }
+  await pool.query('DELETE FROM users WHERE email = $1', [login.email]); // keeps the staff list the same for later tests
+});
+
+test('the admin and the technician see the same status, from Pending to Assigned and back', async () => {
+  const change = (who, body) => call(who, 'PATCH', `/bookings/${booking.id}`, body);
+  const seenBy = async (who) => {
+    const b = (await call(who, 'GET', '/bookings')).body.find((x) => x.id === booking.id);
+    return [b.status, b.technician];
+  };
+  const bothSee = async (expected) => {
+    for (const who of ['adam', 'tina', 'ann']) assert.deepEqual(await seenBy(who), expected);
+  };
+
+  await bothSee(['Pending', 'Not assigned yet']);
+  assert.equal((await change('tina', { status: 'In Progress' })).status, 409);
+  for (const status of ['Assigned', 'In Progress', 'QA Review', 'Completed']) {
+    assert.equal((await change('adam', { status })).status, 409);
+  }
+  await bothSee(['Pending', 'Not assigned yet']);
+
+  await change('adam', { technicianId: people.tina.user.id });
+  await bothSee(['Assigned', 'tina']);
+  await change('adam', { status: 'Pending' });
+  await bothSee(['Pending', 'Not assigned yet']);
+  await change('adam', { technicianId: people.tina.user.id });
+  await change('adam', { technicianId: null });
+  await bothSee(['Pending', 'Not assigned yet']);
+  await change('adam', { technicianId: people.tina.user.id });
+  await bothSee(['Assigned', 'tina']);
+});
+
+test('a technician can have many jobs, but not two at the same time', async () => {
+  const change = (b, body) => call('adam', 'PATCH', `/bookings/${b.id}`, body);
+  const tina = { technicianId: people.tina.user.id };
+  const book = async (time, bay) => (await call('ben', 'POST', '/bookings', order({ carId: cars.ben, date: inDays(6), time, bay }))).body;
+  const first = await book('10:00 AM', 'Kandy Hub - Bay 01');
+  const sameTime = await book('10:00 AM', 'Colombo Flagship - Bay 01');
+  const later = await book('11:30 AM', 'Kandy Hub - Bay 01');
+
+  assert.equal((await change(first, tina)).status, 200);
+  assert.equal((await change(later, tina)).status, 200); // another time is fine
+  const refused = await change(sameTime, tina);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, new RegExp(`tina already has ${first.id}`));
+  const list = (await call('adam', 'GET', '/bookings')).body;
+  assert.equal(list.find((b) => b.id === sameTime.id).status, 'Pending');
+
+  await change(first, { status: 'Cancelled' });
+  assert.equal((await change(sameTime, tina)).status, 200); // free again after the first is cancelled
+  assert.equal((await change(first, { status: 'Assigned' })).status, 409); // and it cannot come back on top
+  assert.equal((await change(sameTime, { status: 'In Progress' })).status, 200);
 });
 
 test('a job goes from start to release, with its checks', async () => {

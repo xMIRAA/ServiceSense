@@ -9,6 +9,7 @@ const {
 const router = express.Router();
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const TECHNICIAN_STATUSES = ['IN_PROGRESS', 'QA_REVIEW', 'COMPLETED'];
+const CLOSED_STATUSES = ['COMPLETED', 'CANCELLED'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const SELECT_BOOKINGS = `
@@ -63,6 +64,17 @@ async function findByRef(refNo) {
   return result.rows[0];
 }
 
+/** Another open job of this technician at the same date and time, in any bay. */
+async function findClash(refNo, technicianId) {
+  const result = await pool.query(
+    `${SELECT_BOOKINGS}
+     WHERE b.technician_id = $2 AND b.ref_no <> $1 AND b.status NOT IN ('COMPLETED', 'CANCELLED')
+       AND b.slot_id = (SELECT slot_id FROM bookings WHERE ref_no = $1) LIMIT 1`,
+    [refNo, technicianId],
+  );
+  return result.rows[0] && toBooking(result.rows[0]);
+}
+
 /** 'EE-2026-0012' -> 12 */
 function readRef(id) {
   const match = /^EE-\d{4}-(\d{4,9})$/.exec(id);
@@ -114,24 +126,17 @@ router.post('/', requireRole('customer'), async (req, res) => {
     if (!found.rows[0].car_id) return res.status(404).json({ error: 'Car not found' });
 
     const price = calculatePricing(Math.round(Number(found.rows[0].price)));
-    // The technician with the fewest open jobs gets the booking. With no technicians yet, it waits as PENDING.
+    // Every booking starts as PENDING. The admin chooses the technician, and then it becomes ASSIGNED.
     const created = await pool.query(
       `WITH slot AS (
          INSERT INTO slots (slot_start, capacity) VALUES ($3, $4)
          ON CONFLICT (slot_start) DO UPDATE SET slot_start = EXCLUDED.slot_start
          RETURNING id
-       ), tech AS (
-         SELECT u.id FROM users u
-         LEFT JOIN bookings b ON b.technician_id = u.id AND b.status NOT IN ('COMPLETED', 'CANCELLED')
-         WHERE u.role = 'technician'
-         GROUP BY u.id ORDER BY count(b.id), u.id LIMIT 1
        )
-       INSERT INTO bookings (user_id, car_id, slot_id, package_id, technician_id, status, bay, payment_method,
+       INSERT INTO bookings (user_id, car_id, slot_id, package_id, status, bay, payment_method,
                              subtotal, discount, vat, total, notes, tech_tasks, qa_checks)
-       SELECT $1, $2, slot.id, $5, tech.id,
-              (CASE WHEN tech.id IS NULL THEN 'PENDING' ELSE 'ASSIGNED' END)::booking_status,
-              $6, $7, $8, $9, $10, $11, $12, $13, $14
-       FROM slot LEFT JOIN tech ON true
+       SELECT $1, $2, slot.id, $5, 'PENDING', $6, $7, $8, $9, $10, $11, $12, $13, $14
+       FROM slot
        RETURNING ref_no`,
       [
         req.user.id, carId, slotStart, BAYS.length, found.rows[0].package_id, bay, paymentMethod,
@@ -141,11 +146,13 @@ router.post('/', requireRole('customer'), async (req, res) => {
       ],
     );
 
-    const row = await findByRef(created.rows[0].ref_no);
-    const booking = toBooking(row);
+    const booking = toBooking(await findByRef(created.rows[0].ref_no));
+    const admins = await pool.query(`SELECT id FROM users WHERE role = 'admin'`);
     await notify([
       [req.user.id, 'Booking Confirmed', `${booking.id}: ${booking.serviceName} for ${booking.vehicleName} on ${date} at ${time}.`],
-      [row.technician_id, 'New Job Assigned', `${booking.id}: ${booking.serviceName} on ${date} at ${time}, ${bay}.`],
+      ...admins.rows.map((admin) => [
+        admin.id, 'New Booking', `${booking.id}: ${booking.serviceName} on ${date} at ${time}, ${bay}. Please choose a technician.`,
+      ]),
     ]);
     return res.status(201).json(booking);
   } catch (error) {
@@ -212,6 +219,25 @@ router.patch('/:id', requireRole('technician', 'admin'), async (req, res) => {
       const tech = await pool.query(`SELECT 1 FROM users WHERE id = $1 AND role = 'technician'`, [changes.technician_id]);
       if (!tech.rows[0]) return res.status(400).json({ error: 'That person is not a technician' });
       if (before.status === 'PENDING' && !changes.status) changes.status = 'ASSIGNED';
+    }
+    // Keep the status and the technician in step, so both panels always show the same thing.
+    if (changes.technician_id === null && !changes.status && before.status === 'ASSIGNED') changes.status = 'PENDING';
+    if (changes.status === 'PENDING') changes.technician_id = null;
+    if ('status' in changes || 'technician_id' in changes) {
+      const after = { ...before, ...changes };
+      if (!after.technician_id && !['PENDING', 'CANCELLED'].includes(after.status)) {
+        const who = req.user.role === 'admin' ? 'Choose' : 'The admin has to choose';
+        return res.status(409).json({ error: `${who} a technician for this booking first.` });
+      }
+      const isNewJob = after.technician_id !== before.technician_id || CLOSED_STATUSES.includes(before.status);
+      if (after.technician_id && isNewJob && !CLOSED_STATUSES.includes(after.status)) {
+        const clash = await findClash(refNo, after.technician_id);
+        if (clash) {
+          return res.status(409).json({
+            error: `${clash.technician} already has ${clash.id} on ${clash.date} at ${clash.time} (${clash.bay}). Choose another technician.`,
+          });
+        }
+      }
     }
     if (changes.status === 'COMPLETED' && req.user.role === 'technician') {
       if (before.status !== 'QA_REVIEW') return res.status(409).json({ error: 'Move the job to QA Review first.' });

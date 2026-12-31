@@ -1,16 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, Wrench, Wallet, ShieldCheck, ClipboardCheck } from 'lucide-react';
+import { Calendar, Wrench, Wallet, ShieldCheck, ClipboardCheck, UserPlus } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import AppShell from '../components/AppShell';
 import StatusBadge from '../components/StatusBadge';
 import Modal from '../components/Modal';
+import TechniciansModal from '../components/TechniciansModal';
 import { BOOKING_STATUSES, SERVICE_BAYS, TIME_SLOTS } from '../data/seedData';
 import { formatLKR, getToday } from '../utils/formatters';
-import { getBayLoad, getWeeklyRevenue } from '../utils/adminStats';
+import { getBayLoad, getWeeklyRevenue, isBusy } from '../utils/adminStats';
 
 export default function AdminDashboard() {
   const { data, pendingQACount, changeBooking } = useApp();
   const [qaDrawerOpen, setQaDrawerOpen] = useState(false);
+  const [techniciansOpen, setTechniciansOpen] = useState(false);
 
   const statusCounts = useMemo(() => {
     const counts = {
@@ -57,7 +59,13 @@ export default function AdminDashboard() {
           <div className="font-display text-2xl font-extrabold text-ink">
             {data.bookings.length}
           </div>
-          <div className="text-xs text-ink-muted font-medium mt-1">All saved bookings</div>
+          <div
+            className={`text-xs font-medium mt-1 ${statusCounts.Pending > 0 ? 'text-brand-600' : 'text-ink-muted'}`}
+          >
+            {statusCounts.Pending > 0
+              ? `${statusCounts.Pending} pending: choose a technician`
+              : 'No booking is pending'}
+          </div>
         </div>
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
@@ -86,14 +94,16 @@ export default function AdminDashboard() {
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold text-ink-muted">Pending QA Review</span>
+            <span className="text-xs font-semibold text-ink-muted">Vehicles in QA Review</span>
             <span className="w-9 h-9 rounded-xl bg-[#F3E8FF] text-[#7C3AED] flex items-center justify-center">
               <ShieldCheck className="w-4 h-4" />
             </span>
           </div>
           <div className="font-display text-2xl font-extrabold text-ink">{pendingQACount}</div>
-          <div className="text-xs text-brand-600 font-medium mt-1">
-            {pendingQACount > 0 ? 'Needs technician QA sign-off' : 'All queues clear'}
+          <div
+            className={`text-xs font-medium mt-1 ${pendingQACount > 0 ? 'text-brand-600' : 'text-ink-muted'}`}
+          >
+            {pendingQACount > 0 ? 'Needs technician QA sign-off' : 'No vehicle is at the QA step now'}
           </div>
         </div>
       </div>
@@ -120,14 +130,24 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setQaDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-100 hover:bg-brand-200 text-brand-700 text-xs font-semibold transition"
-          >
-            <ClipboardCheck className="w-4 h-4" />
-            Open QA Queue ({pendingQACount})
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setTechniciansOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold transition"
+            >
+              <UserPlus className="w-4 h-4" />
+              Add Technician
+            </button>
+            <button
+              type="button"
+              onClick={() => setQaDrawerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-100 hover:bg-brand-200 text-brand-700 text-xs font-semibold transition"
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              Open QA Queue ({pendingQACount})
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -136,7 +156,7 @@ export default function AdminDashboard() {
               <tr className="bg-neutral-50 border-b border-neutral-200 text-[11px] font-bold uppercase tracking-wider text-neutral-500">
                 <th className="py-3 px-4">Booking ID</th>
                 <th className="py-3 px-4">Vehicle &amp; Customer</th>
-                <th className="py-3 px-4">Service</th>
+                <th className="py-3 px-4">Service, Time &amp; Place</th>
                 <th className="py-3 px-4">Assigned Technician</th>
                 <th className="py-3 px-4">Status Control</th>
                 <th className="py-3 px-4 text-right">Amount</th>
@@ -154,8 +174,12 @@ export default function AdminDashboard() {
                     </div>
                     <div className="text-xs text-ink-muted">{b.customerName}</div>
                   </td>
-                  <td className="py-3.5 px-4 font-semibold text-ink text-[13px]">
-                    {b.serviceName}
+                  <td className="py-3.5 px-4">
+                    <div className="font-semibold text-ink text-[13px]">{b.serviceName}</div>
+                    <div className="text-xs text-ink-muted whitespace-nowrap">
+                      {b.date} · {b.time}
+                    </div>
+                    <div className="text-xs text-ink-muted">{b.bay}</div>
                   </td>
                   <td className="py-3.5 px-4">
                     <select
@@ -166,19 +190,23 @@ export default function AdminDashboard() {
                           b.id,
                           { technicianId: tech.id },
                           'Technician Updated',
-                          `${b.id} assigned to ${tech.name}.`
+                          `${b.id} is now with ${tech.name}.`
                         );
                       }}
                       className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-ink focus:outline-none focus:border-brand-600"
                     >
                       <option value="" disabled>
-                        Not assigned yet
+                        Choose a technician
                       </option>
-                      {data.technicians.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
+                      {data.technicians.map((t) => {
+                        const busy = t.id !== b.technicianId && isBusy(data.bookings, t.id, b);
+                        return (
+                          <option key={t.id} value={t.id} disabled={busy}>
+                            {t.name}
+                            {busy ? ' (busy at this time)' : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                   </td>
                   <td className="py-3.5 px-4">
@@ -278,11 +306,13 @@ export default function AdminDashboard() {
         </div>
       </div>
 
+      <TechniciansModal open={techniciansOpen} onClose={() => setTechniciansOpen(false)} />
+
       {/* QA Queue Overview Modal (keeps Admin inside Admin Portal) */}
       <Modal
         open={qaDrawerOpen}
         onClose={() => setQaDrawerOpen(false)}
-        title="Pending QA Review Queue"
+        title="QA Review Queue"
         subtitle="Vehicles awaiting final 10-point inspection sign-off by the assigned Technician"
       >
         {qaQueueBookings.length === 0 ? (

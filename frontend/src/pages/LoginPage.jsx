@@ -98,7 +98,7 @@ export default function LoginPage() {
             <p className="text-sm text-ink-muted mt-1">
               {tab === 'login'
                 ? 'Log in to access your Expert_Engines dashboard.'
-                : 'Register to manage your vehicles and book certified services.'}
+                : 'Register as a customer to manage your vehicles and book services. Technicians get their login from the admin.'}
             </p>
           </div>
 

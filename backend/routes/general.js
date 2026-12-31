@@ -2,6 +2,7 @@ const express = require('express');
 const pool = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { BAYS, toSlotStart } = require('../lib/bookingRules');
+const createUser = require('../lib/createUser');
 
 const router = express.Router();
 
@@ -34,7 +35,10 @@ router.get('/slots', requireAuth, (req, res) => {
 });
 
 router.get('/technicians', requireAuth, requireRole('admin'), (req, res) =>
-  sendRows(res, 'technicians', `SELECT id, name FROM users WHERE role = 'technician' ORDER BY name`));
+  sendRows(res, 'technicians', `SELECT id, name, email FROM users WHERE role = 'technician' ORDER BY name`));
+
+// Only the admin can make a technician account.
+router.post('/technicians', requireAuth, requireRole('admin'), (req, res) => createUser(req, res, 'technician'));
 
 router.get('/notifications', requireAuth, (req, res) =>
   sendRows(
