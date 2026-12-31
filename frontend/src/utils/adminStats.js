@@ -22,6 +22,18 @@ export function getWeeklyRevenue(bookings, today) {
   return { days, total, change };
 }
 
+/** True if the technician already has another open job at the same date and time. */
+export function isBusy(bookings, technicianId, booking) {
+  return bookings.some(
+    (b) =>
+      b.id !== booking.id &&
+      b.technicianId === technicianId &&
+      b.date === booking.date &&
+      b.time === booking.time &&
+      !['Completed', 'Cancelled'].includes(b.status)
+  );
+}
+
 /** How many of a bay's times are booked on one day. */
 export function getBayLoad(bookings, bay, date) {
   return bookings.filter((b) => b.bay === bay && b.date === date && b.status !== 'Cancelled').length;

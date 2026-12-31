@@ -9,6 +9,7 @@ const {
 const router = express.Router();
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const TECHNICIAN_STATUSES = ['IN_PROGRESS', 'QA_REVIEW', 'COMPLETED'];
+const CLOSED_STATUSES = ['COMPLETED', 'CANCELLED'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const SELECT_BOOKINGS = `
@@ -61,6 +62,17 @@ function toBooking(row) {
 async function findByRef(refNo) {
   const result = await pool.query(`${SELECT_BOOKINGS} WHERE b.ref_no = $1`, [refNo]);
   return result.rows[0];
+}
+
+/** Another open job of this technician at the same date and time, in any bay. */
+async function findClash(refNo, technicianId) {
+  const result = await pool.query(
+    `${SELECT_BOOKINGS}
+     WHERE b.technician_id = $2 AND b.ref_no <> $1 AND b.status NOT IN ('COMPLETED', 'CANCELLED')
+       AND b.slot_id = (SELECT slot_id FROM bookings WHERE ref_no = $1) LIMIT 1`,
+    [refNo, technicianId],
+  );
+  return result.rows[0] && toBooking(result.rows[0]);
 }
 
 /** 'EE-2026-0012' -> 12 */
@@ -216,6 +228,15 @@ router.patch('/:id', requireRole('technician', 'admin'), async (req, res) => {
       if (!after.technician_id && !['PENDING', 'CANCELLED'].includes(after.status)) {
         const who = req.user.role === 'admin' ? 'Choose' : 'The admin has to choose';
         return res.status(409).json({ error: `${who} a technician for this booking first.` });
+      }
+      const isNewJob = after.technician_id !== before.technician_id || CLOSED_STATUSES.includes(before.status);
+      if (after.technician_id && isNewJob && !CLOSED_STATUSES.includes(after.status)) {
+        const clash = await findClash(refNo, after.technician_id);
+        if (clash) {
+          return res.status(409).json({
+            error: `${clash.technician} already has ${clash.id} on ${clash.date} at ${clash.time} (${clash.bay}). Choose another technician.`,
+          });
+        }
       }
     }
     if (changes.status === 'COMPLETED' && req.user.role === 'technician') {

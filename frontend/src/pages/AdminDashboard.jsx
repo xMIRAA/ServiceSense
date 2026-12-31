@@ -7,7 +7,7 @@ import Modal from '../components/Modal';
 import TechniciansModal from '../components/TechniciansModal';
 import { BOOKING_STATUSES, SERVICE_BAYS, TIME_SLOTS } from '../data/seedData';
 import { formatLKR, getToday } from '../utils/formatters';
-import { getBayLoad, getWeeklyRevenue } from '../utils/adminStats';
+import { getBayLoad, getWeeklyRevenue, isBusy } from '../utils/adminStats';
 
 export default function AdminDashboard() {
   const { data, pendingQACount, changeBooking } = useApp();
@@ -156,7 +156,7 @@ export default function AdminDashboard() {
               <tr className="bg-neutral-50 border-b border-neutral-200 text-[11px] font-bold uppercase tracking-wider text-neutral-500">
                 <th className="py-3 px-4">Booking ID</th>
                 <th className="py-3 px-4">Vehicle &amp; Customer</th>
-                <th className="py-3 px-4">Service</th>
+                <th className="py-3 px-4">Service, Time &amp; Place</th>
                 <th className="py-3 px-4">Assigned Technician</th>
                 <th className="py-3 px-4">Status Control</th>
                 <th className="py-3 px-4 text-right">Amount</th>
@@ -174,8 +174,12 @@ export default function AdminDashboard() {
                     </div>
                     <div className="text-xs text-ink-muted">{b.customerName}</div>
                   </td>
-                  <td className="py-3.5 px-4 font-semibold text-ink text-[13px]">
-                    {b.serviceName}
+                  <td className="py-3.5 px-4">
+                    <div className="font-semibold text-ink text-[13px]">{b.serviceName}</div>
+                    <div className="text-xs text-ink-muted whitespace-nowrap">
+                      {b.date} · {b.time}
+                    </div>
+                    <div className="text-xs text-ink-muted">{b.bay}</div>
                   </td>
                   <td className="py-3.5 px-4">
                     <select
@@ -194,11 +198,15 @@ export default function AdminDashboard() {
                       <option value="" disabled>
                         Choose a technician
                       </option>
-                      {data.technicians.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
+                      {data.technicians.map((t) => {
+                        const busy = t.id !== b.technicianId && isBusy(data.bookings, t.id, b);
+                        return (
+                          <option key={t.id} value={t.id} disabled={busy}>
+                            {t.name}
+                            {busy ? ' (busy at this time)' : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                   </td>
                   <td className="py-3.5 px-4">

@@ -172,6 +172,7 @@ Errors: `400` invalid car ID; `401` authentication required; `403` forbidden; `4
 - `PATCH /bookings/:id`: send only what changes.
   - Technician: `status` (`In Progress`, `QA Review`, `Completed`), `techTasks` (6 true/false), `qaChecks` (10 of `Pass`, `Pending`, `Flag`), `inspectorNotes`, `notes`.
   - Admin: `status` (any), `technicianId`. Choosing a technician for a `Pending` booking makes it `Assigned`. Setting it back to `Pending` removes the technician.
+  - A technician can have many jobs, but not two open ones at the same date and time (`409`).
   - A booking without a technician can only be `Pending` or `Cancelled` (`409` for the others).
   - A technician can only complete a job that is in QA Review, with all tasks done and nothing flagged (`409` if not).
 

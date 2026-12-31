@@ -189,6 +189,28 @@ test('the admin and the technician see the same status, from Pending to Assigned
   await bothSee(['Assigned', 'tina']);
 });
 
+test('a technician can have many jobs, but not two at the same time', async () => {
+  const change = (b, body) => call('adam', 'PATCH', `/bookings/${b.id}`, body);
+  const tina = { technicianId: people.tina.user.id };
+  const book = async (time, bay) => (await call('ben', 'POST', '/bookings', order({ carId: cars.ben, date: inDays(6), time, bay }))).body;
+  const first = await book('10:00 AM', 'Kandy Hub - Bay 01');
+  const sameTime = await book('10:00 AM', 'Colombo Flagship - Bay 01');
+  const later = await book('11:30 AM', 'Kandy Hub - Bay 01');
+
+  assert.equal((await change(first, tina)).status, 200);
+  assert.equal((await change(later, tina)).status, 200); // another time is fine
+  const refused = await change(sameTime, tina);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, new RegExp(`tina already has ${first.id}`));
+  const list = (await call('adam', 'GET', '/bookings')).body;
+  assert.equal(list.find((b) => b.id === sameTime.id).status, 'Pending');
+
+  await change(first, { status: 'Cancelled' });
+  assert.equal((await change(sameTime, tina)).status, 200); // free again after the first is cancelled
+  assert.equal((await change(first, { status: 'Assigned' })).status, 409); // and it cannot come back on top
+  assert.equal((await change(sameTime, { status: 'In Progress' })).status, 200);
+});
+
 test('a job goes from start to release, with its checks', async () => {
   const change = (body) => call('tina', 'PATCH', `/bookings/${booking.id}`, body);
   assert.equal((await change({ status: 'In Progress' })).body.status, 'In Progress');
