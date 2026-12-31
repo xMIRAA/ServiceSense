@@ -6,20 +6,27 @@ function addDays(date, days) {
   return d.toISOString().slice(0, 10);
 }
 
-/** Money from this week's services (Monday to Sunday, by service date), without VAT and without cancelled bookings. */
+/** Money from all the given bookings after discount, without cancelled ones. */
+export function getTotalRevenue(bookings) {
+  const counted = bookings.filter((b) => b.status !== 'Cancelled');
+  const beforeVat = counted.reduce((sum, b) => sum + b.subtotal - b.discount, 0);
+  const vat = counted.reduce((sum, b) => sum + b.vat, 0);
+  return { beforeVat, withVat: beforeVat + vat };
+}
+
+/** Money from this week's services (Monday to Sunday, by service date). The daily amounts are without VAT. */
 export function getWeeklyRevenue(bookings, today) {
   const weekday = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7; // Monday = 0
   const monday = addDays(today, -weekday);
-  const amountOn = (date) =>
-    bookings
-      .filter((b) => b.date === date && b.status !== 'Cancelled')
-      .reduce((sum, b) => sum + b.subtotal - b.discount, 0);
+  const amountOn = (date) => getTotalRevenue(bookings.filter((b) => b.date === date)).beforeVat;
 
   const days = DAYS.map((day, i) => ({ day, amount: amountOn(addDays(monday, i)) }));
   const total = days.reduce((sum, d) => sum + d.amount, 0);
   const lastWeek = DAYS.reduce((sum, _, i) => sum + amountOn(addDays(monday, i - 7)), 0);
   const change = lastWeek > 0 ? Math.round(((total - lastWeek) / lastWeek) * 1000) / 10 : null;
-  return { days, total, change };
+  const sunday = addDays(monday, 6);
+  const { withVat } = getTotalRevenue(bookings.filter((b) => b.date >= monday && b.date <= sunday));
+  return { days, total, totalWithVat: withVat, change };
 }
 
 /** True if the technician already has another open job at the same date and time. */
