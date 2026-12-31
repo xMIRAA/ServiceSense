@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
 import Modal from './Modal';
 import { useApp } from '../context/AppContext';
+import { SERVICE_BAYS } from '../data/seedData';
 
-const EMPTY_FORM = { name: '', email: '', password: '' };
+const EMPTY_FORM = { name: '', email: '', password: '', bay: '' };
 const INPUT_CLASS =
   'mt-1.5 w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600';
 
-/** Lets the admin see the technicians and make a login for a new one. */
+/** Lets the admin see the technicians, choose their branch, and make a login for a new one. */
 export default function TechniciansModal({ open, onClose }) {
-  const { data, addTechnician } = useApp();
+  const { data, addTechnician, moveTechnician } = useApp();
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -44,8 +45,25 @@ export default function TechniciansModal({ open, onClose }) {
         )}
         {data.technicians.map((t) => (
           <li key={t.id} className="px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
-            <span className="text-sm font-semibold text-ink">{t.name}</span>
-            <span className="text-xs text-ink-muted break-all">{t.email}</span>
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-ink">{t.name}</div>
+              <div className="text-xs text-ink-muted break-all">{t.email}</div>
+            </div>
+            <select
+              aria-label={`Branch of ${t.name}`}
+              value={t.bay || ''}
+              onChange={(e) => moveTechnician(t, e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-ink focus:outline-none focus:border-brand-600"
+            >
+              <option value="" disabled>
+                Choose a branch
+              </option>
+              {SERVICE_BAYS.map((bay) => (
+                <option key={bay} value={bay}>
+                  {bay}
+                </option>
+              ))}
+            </select>
           </li>
         ))}
       </ul>
@@ -59,6 +77,22 @@ export default function TechniciansModal({ open, onClose }) {
         <label className="block text-xs font-semibold text-ink">
           Email
           <input required type="email" autoComplete="off" value={form.email} onChange={change('email')} className={INPUT_CLASS} />
+        </label>
+        <label className="block text-xs font-semibold text-ink">
+          Branch
+          <select required value={form.bay} onChange={change('bay')} className={`${INPUT_CLASS} bg-white`}>
+            <option value="" disabled>
+              Choose a branch
+            </option>
+            {SERVICE_BAYS.map((bay) => (
+              <option key={bay} value={bay}>
+                {bay}
+              </option>
+            ))}
+          </select>
+          <span className="block mt-1.5 font-normal text-ink-muted">
+            A technician gets jobs only at this branch.
+          </span>
         </label>
         <label className="block text-xs font-semibold text-ink">
           Password for the technician

@@ -5,6 +5,7 @@ const { notify } = require('../lib/notify');
 const {
   BAYS, PAYMENT_METHODS, STATUS_LABELS, TECH_TASKS, QA_CHECKS, QA_STATUSES, calculatePricing, toSlotStart,
 } = require('../lib/bookingRules');
+const { getPeriod, toClock, overlaps, lockDay, loadBranchDay, hasRoom } = require('../lib/schedule');
 
 const router = express.Router();
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -14,14 +15,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const SELECT_BOOKINGS = `
   SELECT b.ref_no, b.status, b.bay, b.payment_method, b.subtotal, b.discount, b.vat, b.total,
-         b.notes, b.inspector_notes, b.tech_tasks, b.qa_checks, b.technician_id, b.user_id, b.car_id, b.slot_id,
+         b.notes, b.inspector_notes, b.tech_tasks, b.qa_checks, b.technician_id, b.user_id, b.car_id,
          to_char(b.created_at AT TIME ZONE 'Asia/Colombo', 'YYYY') AS made_year,
          to_char(s.slot_start AT TIME ZONE 'Asia/Colombo', 'YYYY-MM-DD') AS date,
          to_char(s.slot_start AT TIME ZONE 'Asia/Colombo', 'HH12:MI AM') AS time,
          c.make, c.model, c.year, c.plate_number,
          p.code AS package_code, p.name AS package_name,
          u.name AS customer_name, u.email AS customer_email,
-         t.name AS technician_name
+         t.name AS technician_name, t.bay AS technician_bay
   FROM bookings b
   JOIN slots s ON s.id = b.slot_id
   JOIN cars c ON c.id = b.car_id
@@ -43,6 +44,7 @@ function toBooking(row) {
     serviceName: row.package_name,
     date: row.date,
     time: row.time,
+    endTime: toClock(getPeriod(row.time, row.package_code).end),
     bay: row.bay,
     technicianId: row.technician_id,
     technician: row.technician_name ?? 'Not assigned yet',
@@ -64,27 +66,37 @@ async function findByRef(refNo) {
   return result.rows[0];
 }
 
-/** Another open job of this technician at the same date and time, in any bay. */
-async function findClash(refNo, technicianId) {
-  const result = await pool.query(
-    `${SELECT_BOOKINGS}
-     WHERE b.technician_id = $2 AND b.ref_no <> $1 AND b.status NOT IN ('COMPLETED', 'CANCELLED')
-       AND b.slot_id = (SELECT slot_id FROM bookings WHERE ref_no = $1) LIMIT 1`,
-    [refNo, technicianId],
-  );
-  return result.rows[0] && toBooking(result.rows[0]);
+const ON_DAY = `(s.slot_start AT TIME ZONE 'Asia/Colombo')::date`;
+
+/** The first booking that is not finished yet when the job runs. */
+function findOverlap(rows, job) {
+  const clash = rows.find((row) => overlaps(getPeriod(row.time, row.package_code), job));
+  return clash && toBooking(clash);
 }
 
-/** Another booking of this car at the same date and time, in any bay. */
-async function findCarClash(db, carId, slotId, refNo = 0) {
-  const result = await db.query(
-    `${SELECT_BOOKINGS} WHERE b.car_id = $1 AND b.slot_id = $2 AND b.ref_no <> $3 AND b.status <> 'CANCELLED' LIMIT 1`,
-    [carId, slotId, refNo],
+/** Another open job of this technician that overlaps with the booking, using the real length of each service. */
+async function findClash(booking, technicianId) {
+  const result = await pool.query(
+    `${SELECT_BOOKINGS}
+     WHERE b.technician_id = $1 AND b.ref_no <> $2 AND b.status NOT IN ('COMPLETED', 'CANCELLED') AND ${ON_DAY} = $3::date
+     ORDER BY s.slot_start`,
+    [technicianId, booking.ref_no, booking.date],
   );
-  return result.rows[0] && toBooking(result.rows[0]);
+  return findOverlap(result.rows, getPeriod(booking.time, booking.package_code));
 }
-const carClashMessage = (clash) =>
-  `This car already has ${clash.id} on ${clash.date} at ${clash.time} (${clash.bay}).`;
+
+/** Another booking of this car that overlaps with the job, at any branch. */
+async function findCarClash(db, carId, date, job, refNo = 0) {
+  const result = await db.query(
+    `${SELECT_BOOKINGS}
+     WHERE b.car_id = $1 AND b.ref_no <> $2 AND b.status <> 'CANCELLED' AND ${ON_DAY} = $3::date ORDER BY s.slot_start`,
+    [carId, refNo, date],
+  );
+  return findOverlap(result.rows, job);
+}
+const describe = (clash) => `${clash.id} on ${clash.date} from ${clash.time} to ${clash.endTime} (${clash.bay})`;
+const carClashMessage = (clash) => `This car already has ${describe(clash)}.`;
+const BRANCH_FULL = 'This branch is full at that time.';
 
 /** 'EE-2026-0012' -> 12 */
 function readRef(id) {
@@ -138,16 +150,18 @@ router.post('/', requireRole('customer'), async (req, res) => {
 
     const price = calculatePricing(Math.round(Number(found.rows[0].price)));
     // Every booking starts as PENDING. The admin chooses the technician, and then it becomes ASSIGNED.
-    const { clash, refNo } = await pool.transaction(async (db) => {
-      // This also locks the time, so two bookings for it are checked one after the other.
+    const job = getPeriod(time, packageId);
+    const { problem, refNo } = await pool.transaction(async (db) => {
+      await lockDay(db, date); // two bookings made at the same moment are checked one after the other
+      const other = await findCarClash(db, carId, date, job);
+      if (other) return { problem: carClashMessage(other) };
+      if (!hasRoom(await loadBranchDay(db, bay, date), job)) return { problem: BRANCH_FULL };
       const slot = await db.query(
         `INSERT INTO slots (slot_start, capacity) VALUES ($1, $2)
          ON CONFLICT (slot_start) DO UPDATE SET slot_start = EXCLUDED.slot_start
          RETURNING id`,
         [slotStart, BAYS.length],
       );
-      const other = await findCarClash(db, carId, slot.rows[0].id);
-      if (other) return { clash: other };
       const created = await db.query(
         `INSERT INTO bookings (user_id, car_id, slot_id, package_id, status, bay, payment_method,
                                subtotal, discount, vat, total, notes, tech_tasks, qa_checks)
@@ -162,7 +176,7 @@ router.post('/', requireRole('customer'), async (req, res) => {
       );
       return { refNo: created.rows[0].ref_no };
     });
-    if (clash) return res.status(409).json({ error: `${carClashMessage(clash)} Please choose another time.` });
+    if (problem) return res.status(409).json({ error: `${problem} Please choose another time.` });
 
     const booking = toBooking(await findByRef(refNo));
     const admins = await pool.query(`SELECT id FROM users WHERE role = 'admin'`);
@@ -233,9 +247,11 @@ router.patch('/:id', requireRole('technician', 'admin'), async (req, res) => {
     const before = await findByRef(refNo);
     if (!before) return res.status(404).json({ error: 'Booking not found' });
 
+    let worker = { name: before.technician_name, bay: before.technician_bay };
     if (changes.technician_id) {
-      const tech = await pool.query(`SELECT 1 FROM users WHERE id = $1 AND role = 'technician'`, [changes.technician_id]);
+      const tech = await pool.query(`SELECT name, bay FROM users WHERE id = $1 AND role = 'technician'`, [changes.technician_id]);
       if (!tech.rows[0]) return res.status(400).json({ error: 'That person is not a technician' });
+      worker = tech.rows[0];
       if (before.status === 'PENDING' && !changes.status) changes.status = 'ASSIGNED';
     }
     // Keep the status and the technician in step, so both panels always show the same thing.
@@ -243,21 +259,27 @@ router.patch('/:id', requireRole('technician', 'admin'), async (req, res) => {
     if (changes.status === 'PENDING') changes.technician_id = null;
     if ('status' in changes || 'technician_id' in changes) {
       const after = { ...before, ...changes };
+      const job = getPeriod(before.time, before.package_code);
       if (!after.technician_id && !['PENDING', 'CANCELLED'].includes(after.status)) {
         const who = req.user.role === 'admin' ? 'Choose' : 'The admin has to choose';
         return res.status(409).json({ error: `${who} a technician for this booking first.` });
       }
       if (CLOSED_STATUSES.includes(before.status) && !CLOSED_STATUSES.includes(after.status)) {
-        const clash = await findCarClash(pool, before.car_id, before.slot_id, refNo);
+        const clash = await findCarClash(pool, before.car_id, before.date, job, refNo);
         if (clash) return res.status(409).json({ error: carClashMessage(clash) });
+        if (before.status === 'CANCELLED' && !hasRoom(await loadBranchDay(pool, before.bay, before.date), job)) {
+          return res.status(409).json({ error: BRANCH_FULL });
+        }
       }
       const isNewJob = after.technician_id !== before.technician_id || CLOSED_STATUSES.includes(before.status);
       if (after.technician_id && isNewJob && !CLOSED_STATUSES.includes(after.status)) {
-        const clash = await findClash(refNo, after.technician_id);
+        if (worker.bay !== before.bay) {
+          const reason = worker.bay ? `${worker.name} works at ${worker.bay}.` : `${worker.name} has no branch yet.`;
+          return res.status(409).json({ error: `${reason} Choose a technician from ${before.bay}.` });
+        }
+        const clash = await findClash(before, after.technician_id);
         if (clash) {
-          return res.status(409).json({
-            error: `${clash.technician} already has ${clash.id} on ${clash.date} at ${clash.time} (${clash.bay}). Choose another technician.`,
-          });
+          return res.status(409).json({ error: `${worker.name} already has ${describe(clash)}. Choose another technician.` });
         }
       }
     }

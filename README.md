@@ -23,7 +23,7 @@ AI-enhanced smart car service booking system (IS1209 Agile Scrum assignment).
 ## Database setup
 
 1. Create a free Supabase project (or a local PostgreSQL database).
-2. Run `backend/database/schema.sql` in the SQL editor, then `backend/database/002_bookings_live.sql`.
+2. Run `backend/database/schema.sql` in the SQL editor, then `backend/database/002_bookings_live.sql` and `backend/database/003_technician_branches.sql`.
 3. Copy `backend/.env.example` to `backend/.env` and fill in `DATABASE_URL` (Supabase: Connect -> Session pooler URI) and `JWT_SECRET`.
 4. `cd backend && npm install && npm run dev`
 5. In a second terminal: `node tests/smoke.js`

@@ -1,5 +1,5 @@
 // Tests bookings, permissions and recommendations. Gemini is replaced by a fake, so no quota is used.
-// Needs an empty TEST database with both SQL files applied. Never use the real one:
+// Needs an empty TEST database with all three SQL files applied. Never use the real one:
 //   TEST_DATABASE_URL=postgres://... node --test tests/live.test.js
 // To test an already running copy (such as "wrangler dev"), also set TEST_BASE_URL=http://localhost:8787/api
 const test = require('node:test');
@@ -32,6 +32,8 @@ const rules = require('../lib/bookingRules');
 let base;
 let server;
 const id = Date.now();
+const KANDY = 'Kandy Hub - Bay 01';
+const GALLE = 'Galle Express - Bay 03';
 const people = {};
 const cars = {};
 const fakeGemini = { skip: process.env.TEST_BASE_URL && 'needs the fake Gemini' };
@@ -53,6 +55,13 @@ const order = (extra) => ({
   paymentMethod: 'LankaQR / Pay at Bay', notes: 'Squeaky brakes', ...extra,
 });
 
+const addTechnician = async (name, bay) =>
+  (await call('adam', 'POST', '/technicians', { name, email: `${name}-${id}@example.com`, password: 'long-password', bay })).body.user.id;
+const removeTechnician = async (technicianId) => {
+  await pool.query('UPDATE bookings SET technician_id = NULL WHERE technician_id = $1', [technicianId]);
+  await pool.query('DELETE FROM users WHERE id = $1', [technicianId]);
+};
+
 test.before(async () => {
   server = app.listen(0);
   base = process.env.TEST_BASE_URL || `http://localhost:${server.address().port}/api`;
@@ -64,6 +73,7 @@ test.before(async () => {
     if (role) await pool.query('UPDATE users SET role = $1 WHERE email = $2', [role, login.email]);
     people[name] = (await call(null, 'POST', '/auth/login', login)).body;
   }
+  await pool.query('UPDATE users SET bay = $1 WHERE id = $2', [KANDY, people.tina.user.id]);
   for (const name of ['ann', 'ben']) {
     cars[name] = (await call(name, 'POST', '/cars', carDetails(name))).body.id;
   }
@@ -114,8 +124,9 @@ test('the same bay and time cannot be booked twice, even at the same moment', as
   const both = await Promise.all(['ann', 'ben'].map((who) => call(who, 'POST', '/bookings', order({ carId: cars[who], time: '03:00 PM', packageId: 'pkg-tires' }))));
   assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
   assert.equal((await call('ben', 'POST', '/bookings', order({ carId: cars.ben, bay: 'Galle Express - Bay 03' }))).status, 201);
-  const taken = await call('ben', 'GET', `/slots?date=${inDays(5)}&bay=${encodeURIComponent('Kandy Hub - Bay 01')}`);
-  assert.deepEqual(taken.body.map((s) => s.taken).sort(), ['03:00 PM', '10:00 AM']);
+  const taken = await call('ben', 'GET', `/slots?date=${inDays(5)}&bay=${encodeURIComponent(KANDY)}&packageId=pkg-tires`);
+  // The Full Service at 10:00 ends at 01:30 PM, and Kandy has one technician.
+  assert.deepEqual(taken.body.map((s) => s.taken), ['10:00 AM', '11:30 AM', '03:00 PM']);
 });
 
 test('bad bookings are refused', async () => {
@@ -142,23 +153,24 @@ test('only staff can change a booking, and only the parts of their job', async (
 
 test('only the admin can add a technician, and nobody can choose their own role', async () => {
   const login = { email: `new-tech-${id}@example.com`, password: 'first-password' };
-  const details = { name: 'New Tech', ...login };
+  const details = { name: 'New Tech', bay: GALLE, ...login };
   assert.equal((await call(null, 'POST', '/technicians', details)).status, 401);
   assert.equal((await call('ann', 'POST', '/technicians', details)).status, 403);
   assert.equal((await call('tina', 'POST', '/technicians', details)).status, 403);
   assert.equal((await call('adam', 'POST', '/technicians', { ...details, password: 'short' })).status, 400);
+  for (const bay of [undefined, 'Jaffna']) assert.equal((await call('adam', 'POST', '/technicians', { ...details, bay })).status, 400);
 
   const added = await call('adam', 'POST', '/technicians', { ...details, role: 'admin' });
   assert.equal(added.status, 201);
-  assert.equal(added.body.user.role, 'technician');
+  assert.deepEqual([added.body.user.role, added.body.user.bay], ['technician', GALLE]);
   assert.equal(added.body.user.password_hash, undefined);
   assert.equal((await call('adam', 'POST', '/technicians', details)).status, 409);
   assert.equal((await call(null, 'POST', '/auth/login', login)).body.user.role, 'technician');
   assert.ok((await call('adam', 'GET', '/technicians')).body.some((t) => t.email === login.email));
 
   for (const role of ['technician', 'admin']) {
-    const signup = await call(null, 'POST', '/auth/register', { name: 'Sneaky', email: `sneaky-${role}-${id}@example.com`, password: 'long-password', role });
-    assert.equal(signup.body.user.role, 'customer');
+    const signup = await call(null, 'POST', '/auth/register', { name: 'Sneaky', email: `sneaky-${role}-${id}@example.com`, password: 'long-password', role, bay: KANDY });
+    assert.deepEqual([signup.body.user.role, signup.body.user.bay], ['customer', null]);
   }
   await pool.query('DELETE FROM users WHERE email = $1', [login.email]); // keeps the staff list the same for later tests
 });
@@ -191,20 +203,22 @@ test('the admin and the technician see the same status, from Pending to Assigned
   await bothSee(['Assigned', 'tina']);
 });
 
-test('a technician can have many jobs, but not two at the same time', async () => {
+test('a technician can have many jobs, but not two that overlap', async () => {
   const change = (b, body) => call('adam', 'PATCH', `/bookings/${b.id}`, body);
   const tina = { technicianId: people.tina.user.id };
   const secondCar = (await call('ben', 'POST', '/cars', carDetails('ben2'))).body.id;
-  const book = async (time, bay, carId = cars.ben) => (await call('ben', 'POST', '/bookings', order({ carId, date: inDays(6), time, bay }))).body;
-  const first = await book('10:00 AM', 'Kandy Hub - Bay 01');
-  const sameTime = await book('10:00 AM', 'Colombo Flagship - Bay 01', secondCar);
-  const later = await book('11:30 AM', 'Kandy Hub - Bay 01');
+  const bay = KANDY;
+  const book = async (time, packageId, carId = cars.ben) => (await call('ben', 'POST', '/bookings', order({ carId, date: inDays(6), time, bay, packageId }))).body;
+  const helper = await addTechnician('helper', KANDY); // the second technician lets Kandy take two cars at once
+  const first = await book('10:00 AM', 'pkg-ac'); // until 12:30 PM
+  const sameTime = await book('11:30 AM', 'pkg-oil', secondCar);
+  const later = await book('01:30 PM', 'pkg-oil');
 
   assert.equal((await change(first, tina)).status, 200);
   assert.equal((await change(later, tina)).status, 200); // another time is fine
   const refused = await change(sameTime, tina);
   assert.equal(refused.status, 409);
-  assert.match(refused.body.error, new RegExp(`tina already has ${first.id}`));
+  assert.match(refused.body.error, new RegExp(`tina already has ${first.id} .* from 10:00 AM to 12:30 PM`));
   const list = (await call('adam', 'GET', '/bookings')).body;
   assert.equal(list.find((b) => b.id === sameTime.id).status, 'Pending');
 
@@ -212,6 +226,66 @@ test('a technician can have many jobs, but not two at the same time', async () =
   assert.equal((await change(sameTime, tina)).status, 200); // free again after the first is cancelled
   assert.equal((await change(first, { status: 'Assigned' })).status, 409); // and it cannot come back on top
   assert.equal((await change(sameTime, { status: 'In Progress' })).status, 200);
+  await removeTechnician(helper);
+});
+
+test('a technician gets jobs only at their own branch', async () => {
+  const galle = (await call('ben', 'POST', '/bookings', order({ carId: cars.ben, date: inDays(9), bay: GALLE, packageId: 'pkg-oil' }))).body;
+  const assign = (technicianId) => call('adam', 'PATCH', `/bookings/${galle.id}`, { technicianId });
+  const refused = await assign(people.tina.user.id);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /tina works at Kandy Hub/);
+  const gail = await addTechnician('gail', GALLE);
+  assert.equal((await assign(gail)).body.status, 'Assigned');
+
+  const move = (who, id, bay) => call(who, 'PATCH', `/technicians/${id}`, { bay });
+  assert.equal((await move('adam', gail, KANDY)).status, 409); // still has a job in Galle
+  assert.equal((await move('tina', gail, KANDY)).status, 403);
+  assert.equal((await move('ann', gail, KANDY)).status, 403);
+  assert.equal((await move('adam', gail, 'Jaffna')).status, 400);
+  assert.equal((await move('adam', people.ann.user.id, KANDY)).status, 404); // a customer is not a technician
+  await call('adam', 'PATCH', `/bookings/${galle.id}`, { status: 'Cancelled' });
+  assert.equal((await move('adam', gail, KANDY)).body.bay, KANDY);
+  assert.equal((await call('adam', 'PATCH', `/bookings/${galle.id}`, { status: 'Assigned' })).status, 409); // now works in Kandy
+
+  await pool.query('UPDATE users SET bay = NULL WHERE id = $1', [gail]);
+  assert.match((await call('adam', 'PATCH', `/bookings/${galle.id}`, { status: 'Assigned' })).body.error, /no branch yet/);
+  await call('adam', 'PATCH', `/bookings/${galle.id}`, { status: 'Pending' });
+  await removeTechnician(gail);
+});
+
+test('a branch takes only as many cars at once as it has technicians', async () => {
+  const plates = {};
+  for (const n of ['x1', 'x2', 'x3']) plates[n] = (await call('ben', 'POST', '/cars', carDetails(n))).body.id;
+  const date = inDays(10);
+  const book = (car, time, packageId = 'pkg-full-service') => call('ben', 'POST', '/bookings', order({ carId: plates[car], date, time, packageId }));
+  const closed = async (packageId) =>
+    (await call('ben', 'GET', `/slots?date=${date}&bay=${encodeURIComponent(KANDY)}&packageId=${packageId}`)).body.map((s) => s.taken);
+
+  // One technician: only one of two overlapping bookings made at the same moment is saved.
+  const both = await Promise.all([book('x1', '08:30 AM'), book('x2', '10:00 AM')]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
+  assert.match(both.find((r) => r.status === 409).body.error, /branch is full/);
+  await call('adam', 'PATCH', `/bookings/${both.find((r) => r.status === 201).body.id}`, { status: 'Cancelled' });
+
+  // Two technicians: 08:30 and 10:00 are fine, 11:30 is closed, 01:30 is open again.
+  const helper = await addTechnician('helper2', KANDY);
+  const early = (await book('x1', '08:30 AM')).body;
+  assert.equal(early.endTime, '12:00 PM');
+  const second = (await book('x2', '10:00 AM')).body;
+  assert.deepEqual(await closed('pkg-tires'), ['08:30 AM', '10:00 AM', '11:30 AM']);
+  assert.equal((await book('x3', '11:30 AM', 'pkg-tires')).status, 409);
+  assert.equal((await book('x3', '01:30 PM')).status, 201);
+  assert.equal((await book('x1', '11:30 AM', 'pkg-tires')).status, 409); // the car itself is still in service
+
+  // A third technician opens 11:30. A cancelled booking cannot come back when the branch is full.
+  const third = await addTechnician('helper3', KANDY);
+  assert.deepEqual(await closed('pkg-tires'), ['08:30 AM', '10:00 AM', '01:30 PM']);
+  await removeTechnician(third);
+  await call('adam', 'PATCH', `/bookings/${second.id}`, { status: 'Cancelled' });
+  assert.equal((await book('x3', '11:30 AM', 'pkg-tires')).status, 201);
+  assert.equal((await call('adam', 'PATCH', `/bookings/${second.id}`, { status: 'Pending' })).status, 409);
+  await removeTechnician(helper);
 });
 
 test('one car cannot be in two places at the same time', async () => {
@@ -220,7 +294,8 @@ test('one car cannot be in two places at the same time', async () => {
   assert.deepEqual(results.map((r) => r.status).sort(), [201, ...Array(rules.BAYS.length - 1).fill(409)]);
   const first = results.find((r) => r.status === 201).body;
   assert.match(results.find((r) => r.status === 409).body.error, new RegExp(`already has ${first.id}`));
-  assert.equal((await book('Kandy Hub - Bay 01', '11:30 AM')).status, 201); // another time is fine
+  assert.equal((await book(KANDY, '11:30 AM')).status, 409); // the Full Service ends at 01:30 PM
+  assert.equal((await book(KANDY, '01:30 PM')).status, 201); // after that it is fine
 
   const change = (b, status) => call('adam', 'PATCH', `/bookings/${b.id}`, { status });
   await change(first, 'Cancelled');
@@ -279,11 +354,13 @@ test('a car with bookings cannot be deleted', async () => {
   assert.equal((await call('ann', 'DELETE', `/cars/${cars.ann}`)).status, 409);
 });
 
-test('the website shows the same prices, bays, times and payment methods', async () => {
+test('the website shows the same prices, bays, times, service lengths and payment methods', async () => {
   const seed = await import('../../frontend/src/data/seedData.js');
   const { body } = await call(null, 'GET', '/packages');
   assert.deepEqual(body.map((p) => [p.id, p.name, p.price]), seed.SERVICE_PACKAGES.map((p) => [p.id, p.name, p.price]).sort((a, b) => b[2] - a[2]));
   assert.deepEqual(seed.SERVICE_BAYS, rules.BAYS);
+  assert.deepEqual(Object.fromEntries(seed.SERVICE_PACKAGES.map((p) => [p.id, p.minutes])), rules.DURATIONS);
+  for (const p of seed.SERVICE_PACKAGES) assert.equal(parseFloat(p.duration) * (p.duration.includes('min') ? 1 : 60), p.minutes);
   assert.deepEqual(seed.TIME_SLOTS, Object.keys(rules.TIMES));
   assert.deepEqual(seed.PAYMENT_METHODS, rules.PAYMENT_METHODS);
   const site = fs.readFileSync(path.join(__dirname, '../../frontend/src/utils/formatters.js'), 'utf8');
