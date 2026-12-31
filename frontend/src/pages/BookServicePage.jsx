@@ -58,7 +58,19 @@ function BookingForm() {
     };
   }, [draft.date, draft.bay, data.bookings]);
 
-  const canBook = Boolean(draft.date) && !occupiedSlots.includes(draft.time) && !booking;
+  // A car cannot be in two places at once, so its own booked times are closed in every bay.
+  const carSlots = TIME_SLOTS.filter((slot) =>
+    data.bookings.some(
+      (b) =>
+        b.vehicleId === selectedVehicle.id &&
+        b.date === draft.date &&
+        b.time === slot &&
+        b.status !== 'Cancelled'
+    )
+  );
+  const isTaken = (slot) => occupiedSlots.includes(slot) || carSlots.includes(slot);
+
+  const canBook = Boolean(draft.date) && !isTaken(draft.time) && !booking;
   const handleConfirm = async () => {
     setBooking(true);
     if (!(await createBooking(selectedVehicle.id))) setBooking(false);
@@ -224,7 +236,7 @@ function BookingForm() {
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {TIME_SLOTS.map((slot) => {
-                  const taken = occupiedSlots.includes(slot);
+                  const taken = isTaken(slot);
                   const active = draft.time === slot && !taken;
                   return (
                     <button
@@ -245,6 +257,11 @@ function BookingForm() {
                   );
                 })}
               </div>
+              {carSlots.length > 0 && (
+                <p className="text-xs text-ink-muted mt-2">
+                  This car is already booked on this day at {carSlots.join(', ')}.
+                </p>
+              )}
             </div>
 
             <div>

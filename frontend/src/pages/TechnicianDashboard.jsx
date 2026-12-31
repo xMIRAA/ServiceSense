@@ -64,6 +64,16 @@ export default function TechnicianDashboard() {
     [data.bookings, detailBookingId]
   );
 
+  /** Why the selected vehicle cannot be released yet. Empty when it can. */
+  const getReleaseHint = (b) => {
+    if (b.status === 'Completed') return 'This vehicle is already released.';
+    if (b.status !== 'QA Review') return 'Move the job to QA Review first.';
+    if (b.techTasks.some((t) => !t.done)) return 'Finish all bay tasks first.';
+    if (b.qaChecks.some((c) => c.status !== 'Pass')) return 'Pass all 10 checks to release the vehicle.';
+    return '';
+  };
+  const releaseHint = selectedBooking ? getReleaseHint(selectedBooking) : '';
+
   const openQAFor = (bookingId) => {
     setSelectedBookingId(bookingId);
     setActiveTab('qa');
@@ -471,7 +481,8 @@ export default function TechnicianDashboard() {
                               key={st}
                               type="button"
                               onClick={() => updateQACheckpoint(selectedBooking, cp.id, st)}
-                              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                              disabled={selectedBooking.status !== 'QA Review'}
+                              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                                 active ? activeCls : 'text-neutral-600 hover:text-ink'
                               }`}
                             >
@@ -562,11 +573,15 @@ export default function TechnicianDashboard() {
                   <button
                     type="button"
                     onClick={() => approveAndReleaseQA(selectedBooking.id)}
-                    className="w-full py-2.5 rounded-xl bg-[#147048] hover:bg-[#0f5c3a] text-white text-xs font-semibold transition flex items-center justify-center gap-1.5"
+                    disabled={Boolean(releaseHint)}
+                    className="w-full py-2.5 rounded-xl bg-[#147048] hover:bg-[#0f5c3a] text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     Approve &amp; Release Vehicle
                   </button>
+                  {releaseHint && (
+                    <p className="text-xs text-ink-muted text-center">{releaseHint}</p>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

@@ -14,7 +14,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const SELECT_BOOKINGS = `
   SELECT b.ref_no, b.status, b.bay, b.payment_method, b.subtotal, b.discount, b.vat, b.total,
-         b.notes, b.inspector_notes, b.tech_tasks, b.qa_checks, b.technician_id, b.user_id, b.car_id,
+         b.notes, b.inspector_notes, b.tech_tasks, b.qa_checks, b.technician_id, b.user_id, b.car_id, b.slot_id,
          to_char(b.created_at AT TIME ZONE 'Asia/Colombo', 'YYYY') AS made_year,
          to_char(s.slot_start AT TIME ZONE 'Asia/Colombo', 'YYYY-MM-DD') AS date,
          to_char(s.slot_start AT TIME ZONE 'Asia/Colombo', 'HH12:MI AM') AS time,
@@ -75,6 +75,17 @@ async function findClash(refNo, technicianId) {
   return result.rows[0] && toBooking(result.rows[0]);
 }
 
+/** Another booking of this car at the same date and time, in any bay. */
+async function findCarClash(db, carId, slotId, refNo = 0) {
+  const result = await db.query(
+    `${SELECT_BOOKINGS} WHERE b.car_id = $1 AND b.slot_id = $2 AND b.ref_no <> $3 AND b.status <> 'CANCELLED' LIMIT 1`,
+    [carId, slotId, refNo],
+  );
+  return result.rows[0] && toBooking(result.rows[0]);
+}
+const carClashMessage = (clash) =>
+  `This car already has ${clash.id} on ${clash.date} at ${clash.time} (${clash.bay}).`;
+
 /** 'EE-2026-0012' -> 12 */
 function readRef(id) {
   const match = /^EE-\d{4}-(\d{4,9})$/.exec(id);
@@ -127,26 +138,33 @@ router.post('/', requireRole('customer'), async (req, res) => {
 
     const price = calculatePricing(Math.round(Number(found.rows[0].price)));
     // Every booking starts as PENDING. The admin chooses the technician, and then it becomes ASSIGNED.
-    const created = await pool.query(
-      `WITH slot AS (
-         INSERT INTO slots (slot_start, capacity) VALUES ($3, $4)
+    const { clash, refNo } = await pool.transaction(async (db) => {
+      // This also locks the time, so two bookings for it are checked one after the other.
+      const slot = await db.query(
+        `INSERT INTO slots (slot_start, capacity) VALUES ($1, $2)
          ON CONFLICT (slot_start) DO UPDATE SET slot_start = EXCLUDED.slot_start
-         RETURNING id
-       )
-       INSERT INTO bookings (user_id, car_id, slot_id, package_id, status, bay, payment_method,
-                             subtotal, discount, vat, total, notes, tech_tasks, qa_checks)
-       SELECT $1, $2, slot.id, $5, 'PENDING', $6, $7, $8, $9, $10, $11, $12, $13, $14
-       FROM slot
-       RETURNING ref_no`,
-      [
-        req.user.id, carId, slotStart, BAYS.length, found.rows[0].package_id, bay, paymentMethod,
-        price.subtotal, price.discount, price.vat, price.total, notes.trim(),
-        JSON.stringify(TECH_TASKS.map((label) => ({ label, done: false }))),
-        JSON.stringify(QA_CHECKS.map((label, i) => ({ id: i + 1, label, status: 'Pending' }))),
-      ],
-    );
+         RETURNING id`,
+        [slotStart, BAYS.length],
+      );
+      const other = await findCarClash(db, carId, slot.rows[0].id);
+      if (other) return { clash: other };
+      const created = await db.query(
+        `INSERT INTO bookings (user_id, car_id, slot_id, package_id, status, bay, payment_method,
+                               subtotal, discount, vat, total, notes, tech_tasks, qa_checks)
+         VALUES ($1, $2, $3, $4, 'PENDING', $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         RETURNING ref_no`,
+        [
+          req.user.id, carId, slot.rows[0].id, found.rows[0].package_id, bay, paymentMethod,
+          price.subtotal, price.discount, price.vat, price.total, notes.trim(),
+          JSON.stringify(TECH_TASKS.map((label) => ({ label, done: false }))),
+          JSON.stringify(QA_CHECKS.map((label, i) => ({ id: i + 1, label, status: 'Pending' }))),
+        ],
+      );
+      return { refNo: created.rows[0].ref_no };
+    });
+    if (clash) return res.status(409).json({ error: `${carClashMessage(clash)} Please choose another time.` });
 
-    const booking = toBooking(await findByRef(created.rows[0].ref_no));
+    const booking = toBooking(await findByRef(refNo));
     const admins = await pool.query(`SELECT id FROM users WHERE role = 'admin'`);
     await notify([
       [req.user.id, 'Booking Confirmed', `${booking.id}: ${booking.serviceName} for ${booking.vehicleName} on ${date} at ${time}.`],
@@ -229,6 +247,10 @@ router.patch('/:id', requireRole('technician', 'admin'), async (req, res) => {
         const who = req.user.role === 'admin' ? 'Choose' : 'The admin has to choose';
         return res.status(409).json({ error: `${who} a technician for this booking first.` });
       }
+      if (CLOSED_STATUSES.includes(before.status) && !CLOSED_STATUSES.includes(after.status)) {
+        const clash = await findCarClash(pool, before.car_id, before.slot_id, refNo);
+        if (clash) return res.status(409).json({ error: carClashMessage(clash) });
+      }
       const isNewJob = after.technician_id !== before.technician_id || CLOSED_STATUSES.includes(before.status);
       if (after.technician_id && isNewJob && !CLOSED_STATUSES.includes(after.status)) {
         const clash = await findClash(refNo, after.technician_id);
@@ -239,13 +261,18 @@ router.patch('/:id', requireRole('technician', 'admin'), async (req, res) => {
         }
       }
     }
-    if (changes.status === 'COMPLETED' && req.user.role === 'technician') {
+    if (changes.qa_checks && before.status !== 'QA_REVIEW') {
+      return res.status(409).json({ error: 'Move the job to QA Review first.' });
+    }
+    // Nobody can skip the final check, not even the admin.
+    if (changes.status === 'COMPLETED') {
       if (before.status !== 'QA_REVIEW') return res.status(409).json({ error: 'Move the job to QA Review first.' });
       const left = before.tech_tasks.filter((t) => !t.done).length;
       if (left > 0) return res.status(409).json({ error: `Finish all bay tasks before release (${left} left).` });
       const flagged = before.qa_checks.filter((c) => c.status === 'Flag').length;
       if (flagged > 0) return res.status(409).json({ error: `Cannot release while ${flagged} QA check(s) are flagged.` });
-      changes.qa_checks = JSON.stringify(before.qa_checks.map((c) => ({ ...c, status: 'Pass' })));
+      const unchecked = before.qa_checks.filter((c) => c.status !== 'Pass').length;
+      if (unchecked > 0) return res.status(409).json({ error: `Pass all QA checks before release (${unchecked} left).` });
     }
 
     const columns = Object.keys(changes); // only the fixed names set in readChanges
