@@ -176,7 +176,8 @@ export default function AdminDashboard() {
                 <th className="py-3 px-4">Service, Time &amp; Place</th>
                 <th className="py-3 px-4">Assigned Technician</th>
                 <th className="py-3 px-4">Status Control</th>
-                <th className="py-3 px-4 text-right">Amount</th>
+                <th className="py-3 px-4 text-right">Amount without VAT</th>
+                <th className="py-3 px-4 text-right">Amount with VAT</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100 text-sm">
@@ -247,6 +248,9 @@ export default function AdminDashboard() {
                   </td>
                   <td className="py-3.5 px-4 text-right font-mono font-bold text-ink text-[13px] whitespace-nowrap">
                     {formatLKR(b.subtotal - b.discount)}
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono font-bold text-ink text-[13px] whitespace-nowrap">
+                    {formatLKR(b.total)}
                   </td>
                 </tr>
               ))}
