@@ -9,6 +9,7 @@ In Supabase, open **SQL Editor** and run these files in order:
 
 1. `backend/database/schema.sql` (skip it if the tables already exist)
 2. `backend/database/002_bookings_live.sql` (safe to run more than once)
+3. `backend/database/003_technician_branches.sql` (safe to run more than once)
 
 ## 2. Link the database to Cloudflare (once)
 

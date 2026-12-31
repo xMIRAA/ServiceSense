@@ -1,5 +1,5 @@
 // Fixed lists and rules for bookings.
-// The website shows the same bays, times and payment methods (frontend/src/data/seedData.js). A test checks this.
+// The website shows the same bays, times, service lengths and payment methods (frontend/src/data/seedData.js). A test checks this.
 
 const BAYS = [
   'Colombo Flagship - Bay 01',
@@ -18,6 +18,16 @@ const TIMES = {
   '04:30 PM': '16:30',
   '06:00 PM': '18:00',
   '07:30 PM': '19:30',
+};
+
+// How long each service takes, in minutes
+const DURATIONS = {
+  'pkg-full-service': 210,
+  'pkg-diagnostics': 90,
+  'pkg-brakes': 90,
+  'pkg-oil': 60,
+  'pkg-tires': 45,
+  'pkg-ac': 150,
 };
 
 const PAYMENT_METHODS = ['Visa •••• 4242', 'Mastercard •••• 8819', 'LankaQR / Pay at Bay'];
@@ -71,5 +81,5 @@ function toSlotStart(date, time) {
 }
 
 module.exports = {
-  BAYS, TIMES, PAYMENT_METHODS, STATUS_LABELS, TECH_TASKS, QA_CHECKS, QA_STATUSES, calculatePricing, toSlotStart,
+  BAYS, TIMES, DURATIONS, PAYMENT_METHODS, STATUS_LABELS, TECH_TASKS, QA_CHECKS, QA_STATUSES, calculatePricing, toSlotStart,
 };

@@ -7,7 +7,7 @@ import Modal from '../components/Modal';
 import TechniciansModal from '../components/TechniciansModal';
 import { BOOKING_STATUSES, SERVICE_BAYS, TIME_SLOTS } from '../data/seedData';
 import { formatLKR, formatShortDate, getToday } from '../utils/formatters';
-import { getBayLoad, getTotalRevenue, getWeeklyRevenue, isBusy } from '../utils/adminStats';
+import { findBusyJob, getBayLoad, getTotalRevenue, getWeeklyRevenue } from '../utils/adminStats';
 
 export default function AdminDashboard() {
   const { data, pendingQACount, changeBooking } = useApp();
@@ -179,7 +179,9 @@ export default function AdminDashboard() {
                   <td className="py-3.5 px-4">
                     <div className="font-semibold text-ink text-[13px]">{b.serviceName}</div>
                     <div className="text-xs text-ink-muted whitespace-nowrap">
-                      {b.date} · {b.time}
+                      {b.date}
+                      <br />
+                      {b.time} – {b.endTime}
                     </div>
                     <div className="text-xs text-ink-muted">{b.bay}</div>
                   </td>
@@ -195,21 +197,26 @@ export default function AdminDashboard() {
                           `${b.id} is now with ${tech.name}.`
                         );
                       }}
-                      className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-ink focus:outline-none focus:border-brand-600"
+                      className="w-40 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-ink focus:outline-none focus:border-brand-600"
                     >
                       <option value="" disabled>
                         Choose a technician
                       </option>
-                      {data.technicians.map((t) => {
-                        const busy = t.id !== b.technicianId && isBusy(data.bookings, t.id, b);
-                        return (
-                          <option key={t.id} value={t.id} disabled={busy}>
-                            {t.name}
-                            {busy ? ' (busy at this time)' : ''}
-                          </option>
-                        );
-                      })}
+                      {data.technicians
+                        .filter((t) => t.bay === b.bay || t.id === b.technicianId)
+                        .map((t) => {
+                          const job = t.id !== b.technicianId && findBusyJob(data.bookings, t.id, b);
+                          return (
+                            <option key={t.id} value={t.id} disabled={Boolean(job)}>
+                              {t.name}
+                              {job ? ` (busy ${job.time} – ${job.endTime})` : ''}
+                            </option>
+                          );
+                        })}
                     </select>
+                    {!data.technicians.some((t) => t.bay === b.bay) && (
+                      <div className="text-xs text-ink-muted mt-1 w-40">No technician at this branch yet</div>
+                    )}
                   </td>
                   <td className="py-3.5 px-4">
                     <div className="flex items-center gap-2 flex-wrap">

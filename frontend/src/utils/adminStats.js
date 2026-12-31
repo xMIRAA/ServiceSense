@@ -1,3 +1,5 @@
+import { toMinutes } from './formatters';
+
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 function addDays(date, days) {
@@ -29,14 +31,15 @@ export function getWeeklyRevenue(bookings, today) {
   return { days, total, change };
 }
 
-/** True if the technician already has another open job at the same date and time. */
-export function isBusy(bookings, technicianId, booking) {
-  return bookings.some(
+/** The technician's other open job that is not finished yet when this booking runs, if there is one. */
+export function findBusyJob(bookings, technicianId, booking) {
+  return bookings.find(
     (b) =>
       b.id !== booking.id &&
       b.technicianId === technicianId &&
       b.date === booking.date &&
-      b.time === booking.time &&
+      toMinutes(b.time) < toMinutes(booking.endTime) &&
+      toMinutes(booking.time) < toMinutes(b.endTime) &&
       !['Completed', 'Cancelled'].includes(b.status)
   );
 }

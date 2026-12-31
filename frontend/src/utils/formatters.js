@@ -32,6 +32,12 @@ export function formatShortDate(date) {
   });
 }
 
+/** '01:30 PM' -> 810 (minutes after midnight) */
+export function toMinutes(clock) {
+  const [, hours, minutes, half] = /^(\d+):(\d+) (AM|PM)$/.exec(clock);
+  return (Number(hours) % 12) * 60 + Number(minutes) + (half === 'PM' ? 720 : 0);
+}
+
 export function getRelativeDaysLabel(dateStr) {
   const today = new Date(`${getToday()}T00:00:00`);
   const target = new Date(`${dateStr}T00:00:00`);

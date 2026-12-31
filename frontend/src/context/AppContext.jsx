@@ -331,9 +331,9 @@ export function AppProvider({ children }) {
 
   /** Admin only: makes a login for a new technician. */
   const addTechnician = useCallback(
-    async ({ name, email, password }) => {
+    async ({ name, email, password, bay }) => {
       try {
-        const { user } = await api('/technicians', { method: 'POST', body: { name, email, password } });
+        const { user } = await api('/technicians', { method: 'POST', body: { name, email, password, bay } });
         setData((prev) => ({
           ...prev,
           technicians: [...prev.technicians, user].sort((a, b) => a.name.localeCompare(b.name)),
@@ -343,6 +343,23 @@ export function AppProvider({ children }) {
       } catch (error) {
         if (error.status === 401) handleError('', error);
         return { error: error.message };
+      }
+    },
+    [addToast, handleError]
+  );
+
+  /** Admin only: moves a technician to another branch. */
+  const moveTechnician = useCallback(
+    async (technician, bay) => {
+      try {
+        const saved = await api(`/technicians/${technician.id}`, { method: 'PATCH', body: { bay } });
+        setData((prev) => ({
+          ...prev,
+          technicians: prev.technicians.map((t) => (t.id === saved.id ? saved : t)),
+        }));
+        addToast('Branch Saved', `${saved.name} works at ${saved.bay}.`, 'success');
+      } catch (error) {
+        handleError('Branch not saved', error);
       }
     },
     [addToast, handleError]
@@ -473,6 +490,7 @@ export function AppProvider({ children }) {
     createBooking,
     changeBooking,
     addTechnician,
+    moveTechnician,
     toggleTechTask,
     moveBookingToInProgress,
     moveBookingToQA,

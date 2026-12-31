@@ -4,11 +4,11 @@ const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Checks the details, saves a new account and sends the answer.
- * The role comes from our own code, never from the request, so nobody can choose their own.
+ * The role and branch come from our own code, never straight from the request, so nobody can choose their own.
  * Passwords are hashed with bcrypt inside the database (pgcrypto), because hashing here is
  * too slow for Cloudflare's free plan. Hashes made earlier with bcryptjs still work.
  */
-async function createUser(req, res, role) {
+async function createUser(req, res, role, bay = null) {
   const { name, email, password } = req.body ?? {};
 
   if (
@@ -24,10 +24,10 @@ async function createUser(req, res, role) {
 
   try {
     const result = await pool.query(
-      `INSERT INTO users (name, email, password_hash, role)
-       VALUES ($1, $2, crypt($3, gen_salt('bf', 10)), $4)
-       RETURNING id, name, email, role`,
-      [name.trim(), email.trim().toLowerCase(), password, role],
+      `INSERT INTO users (name, email, password_hash, role, bay)
+       VALUES ($1, $2, crypt($3, gen_salt('bf', 10)), $4, $5)
+       RETURNING id, name, email, role, bay`,
+      [name.trim(), email.trim().toLowerCase(), password, role, bay],
     );
 
     return res.status(201).json({ user: result.rows[0] });

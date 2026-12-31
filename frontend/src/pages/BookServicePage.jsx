@@ -9,7 +9,7 @@ import {
   TIME_SLOTS,
   PAYMENT_METHODS,
 } from '../data/seedData';
-import { calculatePricing, formatLKR, getToday } from '../utils/formatters';
+import { calculatePricing, formatLKR, getToday, toMinutes } from '../utils/formatters';
 import { api } from '../utils/api';
 import { useRecommendations } from '../utils/aiEngine';
 
@@ -43,32 +43,31 @@ function BookingForm() {
   const aiRec = ai.items[0] || null;
   const isGemini = ai.source === 'gemini';
 
-  // Times other customers have already booked. They are checked again when the booking is saved.
+  // Times when the branch is full for this service. They are checked again when the booking is saved.
   const [occupiedSlots, setOccupiedSlots] = useState([]);
   const [booking, setBooking] = useState(false);
   useEffect(() => {
     let cancelled = false;
     setOccupiedSlots([]);
     if (!draft.date) return undefined;
-    api(`/slots?date=${draft.date}&bay=${encodeURIComponent(draft.bay)}`)
+    api(`/slots?date=${draft.date}&bay=${encodeURIComponent(draft.bay)}&packageId=${selectedPkg.id}`)
       .then((rows) => !cancelled && setOccupiedSlots(rows.map((row) => row.taken)))
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [draft.date, draft.bay, data.bookings]);
+  }, [draft.date, draft.bay, selectedPkg.id, data.bookings]);
 
-  // A car cannot be in two places at once, so its own booked times are closed in every bay.
-  const carSlots = TIME_SLOTS.filter((slot) =>
-    data.bookings.some(
-      (b) =>
-        b.vehicleId === selectedVehicle.id &&
-        b.date === draft.date &&
-        b.time === slot &&
-        b.status !== 'Cancelled'
-    )
+  // A car cannot be in two places at once, so times that overlap with its own bookings are closed at every branch.
+  const carBookings = data.bookings.filter(
+    (b) => b.vehicleId === selectedVehicle.id && b.date === draft.date && b.status !== 'Cancelled'
   );
-  const isTaken = (slot) => occupiedSlots.includes(slot) || carSlots.includes(slot);
+  const isTaken = (slot) =>
+    occupiedSlots.includes(slot) ||
+    carBookings.some(
+      (b) =>
+        toMinutes(b.time) < toMinutes(slot) + selectedPkg.minutes && toMinutes(slot) < toMinutes(b.endTime)
+    );
 
   const canBook = Boolean(draft.date) && !isTaken(draft.time) && !booking;
   const handleConfirm = async () => {
@@ -257,9 +256,15 @@ function BookingForm() {
                   );
                 })}
               </div>
-              {carSlots.length > 0 && (
+              {occupiedSlots.length > 0 && (
                 <p className="text-xs text-ink-muted mt-2">
-                  This car is already booked on this day at {carSlots.join(', ')}.
+                  Crossed-out times are full at this branch, or your car is already booked then.
+                </p>
+              )}
+              {carBookings.length > 0 && (
+                <p className="text-xs text-ink-muted mt-2">
+                  This car is already booked on this day:{' '}
+                  {carBookings.map((b) => `${b.time} – ${b.endTime}`).join(', ')}.
                 </p>
               )}
             </div>

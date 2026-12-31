@@ -162,17 +162,18 @@ Errors: `400` invalid car ID; `401` authentication required; `403` forbidden; `4
 ## Packages and times
 
 - `GET /packages`: all service packages, `[{ "id": "pkg-oil", "name": "...", "price": 11800 }]`. No login needed.
-- `GET /slots?date=2026-12-31&bay=Kandy Hub - Bay 01`: times already taken, `[{ "taken": "10:00 AM" }]`.
+- `GET /slots?date=2026-12-31&bay=Kandy Hub - Bay 01&packageId=pkg-oil`: times when this service cannot start, `[{ "taken": "10:00 AM" }]`. A time is closed when every technician of the branch is busy, using the real length of each service. More technicians open more times. Only one car can start at each time. A branch without technicians takes one car at a time.
 
 ## Bookings
 
 - `GET /bookings`: customers get their own bookings. Technicians and admins get all of them.
 - `POST /bookings` (customer): `{ "carId", "packageId", "bay", "date", "time", "paymentMethod", "notes" }`. The server works out the price and saves the booking as `Pending`. Every admin gets a notification.
-  Errors: `400` invalid details or a time in the past; `404` not your car; `409` that bay and time is taken, or the car already has a booking at that time.
+  Errors: `400` invalid details or a time in the past; `404` not your car; `409` the branch is full at that time, or the car is still in another service.
 - `PATCH /bookings/:id`: send only what changes.
   - Technician: `status` (`In Progress`, `QA Review`, `Completed`), `techTasks` (6 true/false), `qaChecks` (10 of `Pass`, `Pending`, `Flag`), `inspectorNotes`, `notes`.
   - Admin: `status` (any), `technicianId`. Choosing a technician for a `Pending` booking makes it `Assigned`. Setting it back to `Pending` removes the technician.
-  - A technician can have many jobs, but not two open ones at the same date and time (`409`).
+  - A technician works at one branch and can only get jobs there (`409`).
+  - A technician can have many jobs, but not two open ones that overlap (`409`). A job runs from `time` to `endTime`.
   - A booking without a technician can only be `Pending` or `Cancelled` (`409` for the others).
   - A job can only be completed from QA Review, with all tasks done and all 10 checks passed (`409` if not). The checks can only be changed in QA Review. This is also true for the admin.
 
@@ -183,5 +184,6 @@ Errors: `400` invalid car ID; `401` authentication required; `403` forbidden; `4
 ## Notifications and staff
 
 - `GET /notifications`: your latest 20. `POST /notifications/read`: marks all as read (`204`).
-- `GET /technicians` (admin): `[{ "id", "name", "email" }]`.
-- `POST /technicians` (admin): `{ "name", "email", "password" }` makes a technician account. Same answer and errors as register, and `403` if you are not the admin.
+- `GET /technicians` (admin): `[{ "id", "name", "email", "bay" }]`. `bay` is the branch.
+- `POST /technicians` (admin): `{ "name", "email", "password", "bay" }` makes a technician account. Same answer and errors as register, `400` without a branch, and `403` if you are not the admin.
+- `PATCH /technicians/:id` (admin): `{ "bay" }` moves a technician to another branch. `409` if they still have open jobs at the old one.

@@ -6,6 +6,7 @@ export const SERVICE_PACKAGES = [
     description: 'Complete 45-point inspection, oil, filters, fluids & engine tune.',
     price: 24500,
     duration: '3.5 hrs',
+    minutes: 210,
   },
   {
     id: 'pkg-diagnostics',
@@ -13,6 +14,7 @@ export const SERVICE_PACKAGES = [
     description: 'OBD-II live telemetry scan, cylinder compression & ECU health report.',
     price: 8500,
     duration: '1.5 hrs',
+    minutes: 90,
   },
   {
     id: 'pkg-brakes',
@@ -20,6 +22,7 @@ export const SERVICE_PACKAGES = [
     description: 'Pad thickness measurement, rotor check, brake fluid flush & caliper test.',
     price: 12500,
     duration: '1.5 hrs',
+    minutes: 90,
   },
   {
     id: 'pkg-oil',
@@ -27,6 +30,7 @@ export const SERVICE_PACKAGES = [
     description: 'Premium 5W-30 full synthetic oil, OEM filter & safety walk-around.',
     price: 11800,
     duration: '1 hr',
+    minutes: 60,
   },
   {
     id: 'pkg-tires',
@@ -34,6 +38,7 @@ export const SERVICE_PACKAGES = [
     description: '4-wheel cross rotation, tread depth inspection & precision wheel balancing.',
     price: 3800,
     duration: '45 mins',
+    minutes: 45,
   },
   {
     id: 'pkg-ac',
@@ -41,6 +46,7 @@ export const SERVICE_PACKAGES = [
     description: 'Refrigerant recharge, cabin filter, alternator & battery load test.',
     price: 14200,
     duration: '2.5 hrs',
+    minutes: 150,
   },
 ];
 
