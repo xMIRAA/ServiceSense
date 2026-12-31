@@ -442,7 +442,10 @@ export function AppProvider({ children }) {
   }, [account, data.bookings]);
 
   const selectedBooking = useMemo(
-    () => data.bookings.find((b) => b.id === selectedBookingId) || data.bookings[0],
+    () =>
+      data.bookings.find((b) => b.id === selectedBookingId) ||
+      data.bookings.find((b) => b.status === 'QA Review') ||
+      data.bookings[0],
     [data.bookings, selectedBookingId]
   );
 

@@ -45,6 +45,9 @@ async function call(who, method, url, body) {
   });
   return { status: res.status, body: res.status === 204 ? null : await res.json() };
 }
+const carDetails = (name) => ({
+  make: 'Toyota', model: 'Prius', year: 2021, plate_number: `${name}-${id}`, fuel_type: 'Hybrid', odometer_km: 42600, driving_type: 'City',
+});
 const order = (extra) => ({
   carId: cars.ann, packageId: 'pkg-full-service', bay: 'Kandy Hub - Bay 01', date: inDays(5), time: '10:00 AM',
   paymentMethod: 'LankaQR / Pay at Bay', notes: 'Squeaky brakes', ...extra,
@@ -62,8 +65,7 @@ test.before(async () => {
     people[name] = (await call(null, 'POST', '/auth/login', login)).body;
   }
   for (const name of ['ann', 'ben']) {
-    const car = { make: 'Toyota', model: 'Prius', year: 2021, plate_number: `${name}-${id}`, fuel_type: 'Hybrid', odometer_km: 42600, driving_type: 'City' };
-    cars[name] = (await call(name, 'POST', '/cars', car)).body.id;
+    cars[name] = (await call(name, 'POST', '/cars', carDetails(name))).body.id;
   }
 });
 test.after(async () => {
@@ -192,9 +194,10 @@ test('the admin and the technician see the same status, from Pending to Assigned
 test('a technician can have many jobs, but not two at the same time', async () => {
   const change = (b, body) => call('adam', 'PATCH', `/bookings/${b.id}`, body);
   const tina = { technicianId: people.tina.user.id };
-  const book = async (time, bay) => (await call('ben', 'POST', '/bookings', order({ carId: cars.ben, date: inDays(6), time, bay }))).body;
+  const secondCar = (await call('ben', 'POST', '/cars', carDetails('ben2'))).body.id;
+  const book = async (time, bay, carId = cars.ben) => (await call('ben', 'POST', '/bookings', order({ carId, date: inDays(6), time, bay }))).body;
   const first = await book('10:00 AM', 'Kandy Hub - Bay 01');
-  const sameTime = await book('10:00 AM', 'Colombo Flagship - Bay 01');
+  const sameTime = await book('10:00 AM', 'Colombo Flagship - Bay 01', secondCar);
   const later = await book('11:30 AM', 'Kandy Hub - Bay 01');
 
   assert.equal((await change(first, tina)).status, 200);
@@ -211,15 +214,34 @@ test('a technician can have many jobs, but not two at the same time', async () =
   assert.equal((await change(sameTime, { status: 'In Progress' })).status, 200);
 });
 
+test('one car cannot be in two places at the same time', async () => {
+  const book = (bay, time) => call('ben', 'POST', '/bookings', order({ carId: cars.ben, date: inDays(8), time, bay }));
+  const results = await Promise.all(rules.BAYS.map((bay) => book(bay, '10:00 AM'))); // all at once
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, ...Array(rules.BAYS.length - 1).fill(409)]);
+  const first = results.find((r) => r.status === 201).body;
+  assert.match(results.find((r) => r.status === 409).body.error, new RegExp(`already has ${first.id}`));
+  assert.equal((await book('Kandy Hub - Bay 01', '11:30 AM')).status, 201); // another time is fine
+
+  const change = (b, status) => call('adam', 'PATCH', `/bookings/${b.id}`, { status });
+  await change(first, 'Cancelled');
+  const otherBay = rules.BAYS.find((bay) => bay !== first.bay);
+  assert.equal((await book(otherBay, '10:00 AM')).status, 201); // free again after cancelling
+  assert.equal((await change(first, 'Pending')).status, 409); // and the old one cannot come back on top
+});
+
 test('a job goes from start to release, with its checks', async () => {
   const change = (body) => call('tina', 'PATCH', `/bookings/${booking.id}`, body);
   assert.equal((await change({ status: 'In Progress' })).body.status, 'In Progress');
   assert.equal((await change({ status: 'Completed' })).status, 409);
+  assert.equal((await change({ qaChecks: Array(10).fill('Pass') })).status, 409); // not before QA Review
   await change({ status: 'QA Review' });
   assert.match((await change({ status: 'Completed' })).body.error, /6 left/);
   const done = await change({ techTasks: Array(6).fill(true), qaChecks: ['Flag', ...Array(9).fill('Pass')], inspectorNotes: 'ok' });
   assert.equal(done.body.techTasks.every((t) => t.done), true);
   assert.match((await change({ status: 'Completed' })).body.error, /flagged/);
+  await change({ qaChecks: ['Pending', ...Array(9).fill('Pass')] });
+  assert.match((await change({ status: 'Completed' })).body.error, /1 left/); // checks are not passed by themselves
+  assert.match((await call('adam', 'PATCH', `/bookings/${booking.id}`, { status: 'Completed' })).body.error, /1 left/);
   await change({ qaChecks: Array(10).fill('Pass') });
   assert.equal((await change({ status: 'Completed' })).body.status, 'Completed');
 });

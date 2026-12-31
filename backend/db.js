@@ -43,6 +43,24 @@ async function runVisit(work) {
   }
 }
 
-module.exports = onCloudflare
+const pool = onCloudflare
   ? { query: queryDuringVisit, runVisit }
   : new Pool({ connectionString: process.env.DATABASE_URL });
+
+/** Runs several queries on one connection. Either all of them are saved, or none. */
+pool.transaction = async (work) => {
+  const client = onCloudflare ? pool : await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    if (!onCloudflare) client.release();
+  }
+};
+
+module.exports = pool;
