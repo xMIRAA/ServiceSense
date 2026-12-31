@@ -59,7 +59,13 @@ export default function AdminDashboard() {
           <div className="font-display text-2xl font-extrabold text-ink">
             {data.bookings.length}
           </div>
-          <div className="text-xs text-ink-muted font-medium mt-1">All saved bookings</div>
+          <div
+            className={`text-xs font-medium mt-1 ${statusCounts.Pending > 0 ? 'text-brand-600' : 'text-ink-muted'}`}
+          >
+            {statusCounts.Pending > 0
+              ? `${statusCounts.Pending} pending: choose a technician`
+              : 'No booking is pending'}
+          </div>
         </div>
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
@@ -88,14 +94,16 @@ export default function AdminDashboard() {
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold text-ink-muted">Pending QA Review</span>
+            <span className="text-xs font-semibold text-ink-muted">Vehicles in QA Review</span>
             <span className="w-9 h-9 rounded-xl bg-[#F3E8FF] text-[#7C3AED] flex items-center justify-center">
               <ShieldCheck className="w-4 h-4" />
             </span>
           </div>
           <div className="font-display text-2xl font-extrabold text-ink">{pendingQACount}</div>
-          <div className="text-xs text-brand-600 font-medium mt-1">
-            {pendingQACount > 0 ? 'Needs technician QA sign-off' : 'All queues clear'}
+          <div
+            className={`text-xs font-medium mt-1 ${pendingQACount > 0 ? 'text-brand-600' : 'text-ink-muted'}`}
+          >
+            {pendingQACount > 0 ? 'Needs technician QA sign-off' : 'No vehicle is at the QA step now'}
           </div>
         </div>
       </div>
@@ -178,13 +186,13 @@ export default function AdminDashboard() {
                           b.id,
                           { technicianId: tech.id },
                           'Technician Updated',
-                          `${b.id} assigned to ${tech.name}.`
+                          `${b.id} is now with ${tech.name}.`
                         );
                       }}
                       className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-ink focus:outline-none focus:border-brand-600"
                     >
                       <option value="" disabled>
-                        Not assigned yet
+                        Choose a technician
                       </option>
                       {data.technicians.map((t) => (
                         <option key={t.id} value={t.id}>
@@ -296,7 +304,7 @@ export default function AdminDashboard() {
       <Modal
         open={qaDrawerOpen}
         onClose={() => setQaDrawerOpen(false)}
-        title="Pending QA Review Queue"
+        title="QA Review Queue"
         subtitle="Vehicles awaiting final 10-point inspection sign-off by the assigned Technician"
       >
         {qaQueueBookings.length === 0 ? (

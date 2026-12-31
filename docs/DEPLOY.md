@@ -48,4 +48,4 @@ Everyone who signs up is a customer.
 UPDATE users SET role = 'admin' WHERE email = 'person@example.com';
 ```
 
-The admin must log out and log in again. New bookings go to the technician with the fewest open jobs.
+The admin must log out and log in again. New bookings wait as Pending until the admin chooses a technician.

@@ -90,7 +90,7 @@ export default function TechnicianDashboard() {
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-4 shadow-card flex items-center justify-between">
           <div>
-            <div className="text-xs font-semibold text-ink-muted">Pending QA Sign-Off</div>
+            <div className="text-xs font-semibold text-ink-muted">Vehicles in QA Review</div>
             <div className="font-display text-2xl font-extrabold text-ink mt-0.5">
               {pendingQACount}
             </div>
@@ -188,7 +188,7 @@ export default function TechnicianDashboard() {
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-3 py-1.5 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-ink focus:outline-none focus:border-brand-600"
             >
-              {['All', 'Assigned', 'In Progress', 'QA Review', 'Completed'].map((st) => (
+              {['All', 'Pending', 'Assigned', 'In Progress', 'QA Review', 'Completed'].map((st) => (
                 <option key={st} value={st}>
                   Status: {st}
                 </option>
@@ -252,6 +252,9 @@ export default function TechnicianDashboard() {
                             {b.serviceName} · {b.bay} ·{' '}
                             <span className="font-mono">{b.date}</span>
                           </div>
+                          <div className="text-xs text-ink-muted mt-1">
+                            Technician: <strong className="text-ink">{b.technician}</strong>
+                          </div>
                         </div>
                         <StatusBadge status={b.status} />
                       </div>
@@ -307,7 +310,11 @@ export default function TechnicianDashboard() {
 
                     {/* Action Bar matching V2 Page 4 */}
                     <div className="flex items-center gap-2.5 pt-2 border-t border-neutral-100 flex-wrap">
-                      {b.status === 'Assigned' || b.status === 'Pending' ? (
+                      {b.status === 'Pending' ? (
+                        <span className="flex-1 py-2.5 px-4 rounded-xl bg-neutral-100 text-neutral-600 text-xs font-semibold text-center">
+                          Waiting for the admin to choose a technician
+                        </span>
+                      ) : b.status === 'Assigned' ? (
                         <button
                           type="button"
                           onClick={() => moveBookingToInProgress(b.id)}

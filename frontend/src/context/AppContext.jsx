@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { api, getToken, saveToken } from '../utils/api';
 import { getToday } from '../utils/formatters';
 
-const REFRESH_MS = 30000;
+const REFRESH_MS = 15000;
 const NOTES_SAVE_DELAY_MS = 700;
 
 // Older versions kept everything, including passwords, in the browser. Remove that.
@@ -160,9 +160,11 @@ export function AppProvider({ children }) {
     };
     const timer = setInterval(update, REFRESH_MS);
     document.addEventListener('visibilitychange', update);
+    window.addEventListener('focus', update);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('focus', update);
     };
   }, [account, refresh, handleError]);
 

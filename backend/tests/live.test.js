@@ -90,14 +90,15 @@ test('a new customer starts with nothing', async () => {
 });
 
 let booking;
-test('a booking is saved with the right price, time and technician', async () => {
+test('a new booking has the right price and time, and waits for the admin', async () => {
   const res = await call('ann', 'POST', '/bookings', order());
   assert.equal(res.status, 201);
   booking = res.body;
   assert.match(booking.id, /^EE-\d{4}-\d{4}$/);
   assert.deepEqual([booking.subtotal, booking.discount, booking.vat, booking.total], [24500, 1500, 1840, 24840]);
-  assert.deepEqual([booking.date, booking.time, booking.status, booking.technician], [inDays(5), '10:00 AM', 'Assigned', 'tina']);
+  assert.deepEqual([booking.date, booking.time, booking.status, booking.technician], [inDays(5), '10:00 AM', 'Pending', 'Not assigned yet']);
   assert.equal(booking.vehicleName, 'Toyota Prius 2021');
+  assert.ok((await call('adam', 'GET', '/notifications')).body.some((n) => n.title === 'New Booking' && n.message.startsWith(booking.id)));
 });
 
 test('customers see only their own bookings, staff see all', async () => {
@@ -157,7 +158,35 @@ test('only the admin can add a technician, and nobody can choose their own role'
     const signup = await call(null, 'POST', '/auth/register', { name: 'Sneaky', email: `sneaky-${role}-${id}@example.com`, password: 'long-password', role });
     assert.equal(signup.body.user.role, 'customer');
   }
-  await pool.query('DELETE FROM users WHERE email = $1', [login.email]); // so it gets no jobs in later tests
+  await pool.query('DELETE FROM users WHERE email = $1', [login.email]); // keeps the staff list the same for later tests
+});
+
+test('the admin and the technician see the same status, from Pending to Assigned and back', async () => {
+  const change = (who, body) => call(who, 'PATCH', `/bookings/${booking.id}`, body);
+  const seenBy = async (who) => {
+    const b = (await call(who, 'GET', '/bookings')).body.find((x) => x.id === booking.id);
+    return [b.status, b.technician];
+  };
+  const bothSee = async (expected) => {
+    for (const who of ['adam', 'tina', 'ann']) assert.deepEqual(await seenBy(who), expected);
+  };
+
+  await bothSee(['Pending', 'Not assigned yet']);
+  assert.equal((await change('tina', { status: 'In Progress' })).status, 409);
+  for (const status of ['Assigned', 'In Progress', 'QA Review', 'Completed']) {
+    assert.equal((await change('adam', { status })).status, 409);
+  }
+  await bothSee(['Pending', 'Not assigned yet']);
+
+  await change('adam', { technicianId: people.tina.user.id });
+  await bothSee(['Assigned', 'tina']);
+  await change('adam', { status: 'Pending' });
+  await bothSee(['Pending', 'Not assigned yet']);
+  await change('adam', { technicianId: people.tina.user.id });
+  await change('adam', { technicianId: null });
+  await bothSee(['Pending', 'Not assigned yet']);
+  await change('adam', { technicianId: people.tina.user.id });
+  await bothSee(['Assigned', 'tina']);
 });
 
 test('a job goes from start to release, with its checks', async () => {
