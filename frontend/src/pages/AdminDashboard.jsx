@@ -6,7 +6,7 @@ import StatusBadge from '../components/StatusBadge';
 import Modal from '../components/Modal';
 import TechniciansModal from '../components/TechniciansModal';
 import { BOOKING_STATUSES, SERVICE_BAYS, TIME_SLOTS } from '../data/seedData';
-import { formatLKR, getToday } from '../utils/formatters';
+import { formatLKR, formatShortDate, getToday } from '../utils/formatters';
 import { getBayLoad, getTotalRevenue, getWeeklyRevenue, isBusy } from '../utils/adminStats';
 
 export default function AdminDashboard() {
@@ -35,10 +35,11 @@ export default function AdminDashboard() {
   ).size;
   const revenue = getWeeklyRevenue(data.bookings, today);
   const maxRevenue = Math.max(...revenue.days.map((d) => d.amount), 1);
+  const totalRevenue = getTotalRevenue(data.bookings);
   const changeLabel =
     revenue.change === null
-      ? 'Nothing last week to compare with'
-      : `${revenue.change >= 0 ? '+' : ''}${revenue.change}% compared with last week`;
+      ? ''
+      : ` (${revenue.change >= 0 ? '+' : ''}${revenue.change}% compared with last week)`;
 
   const qaQueueBookings = data.bookings.filter((b) => b.status === 'QA Review');
 
@@ -87,7 +88,7 @@ export default function AdminDashboard() {
             </span>
           </div>
           <div className="font-display text-2xl font-extrabold text-ink font-mono">
-            {formatLKR(getTotalRevenue(data.bookings))}
+            {formatLKR(totalRevenue)}
           </div>
           <div className="text-xs text-ink-muted font-medium mt-1">This week: {formatLKR(revenue.total)}</div>
         </div>
@@ -249,34 +250,58 @@ export default function AdminDashboard() {
           <div className="px-5 py-4 border-b border-neutral-100 flex items-center justify-between">
             <div>
               <h3 className="text-base font-bold text-ink">Weekly Service Revenue Trend</h3>
-              <p className="text-xs text-ink-muted mt-0.5">Without VAT · {changeLabel}</p>
+              <p className="text-xs text-ink-muted mt-0.5">
+                By the date of the service, not the day it was booked · Without VAT
+              </p>
             </div>
-            <span className="text-xs font-semibold text-ink-muted">Monday to Sunday</span>
+            <span className="text-xs font-semibold text-ink-muted whitespace-nowrap">
+              {formatShortDate(revenue.days[0].date)} – {formatShortDate(revenue.days[6].date)}
+            </span>
           </div>
           <div className="p-6">
             <div className="h-56 flex items-end justify-between gap-3 sm:gap-4 pt-6">
               {revenue.days.map((d) => {
-                const pct = Math.max(2, Math.round((d.amount / maxRevenue) * 85));
+                const pct = Math.max(2, Math.round((d.amount / maxRevenue) * 75));
+                const isToday = d.date === today;
                 return (
                   <div
                     key={d.day}
                     className="flex-1 h-full flex flex-col items-center justify-end gap-2 group"
-                    title={`${d.day}: ${formatLKR(d.amount)}`}
+                    title={`${d.day} ${formatShortDate(d.date)}: ${formatLKR(d.amount)}`}
                   >
                     <span className="text-[11px] font-mono font-bold text-ink-muted">
-                      {(d.amount / 1000).toFixed(1).replace('.0', '')}k
+                      {d.amount > 0 ? `${(d.amount / 1000).toFixed(1).replace('.0', '')}k` : '0'}
                     </span>
                     <div
                       className={`w-full max-w-[44px] rounded-t-lg rounded-b transition-all duration-300 group-hover:brightness-110 ${
-                        d.amount === maxRevenue ? 'bg-brand-500' : 'bg-terracotta'
+                        d.amount === 0
+                          ? 'bg-neutral-200'
+                          : d.amount === maxRevenue
+                            ? 'bg-brand-500'
+                            : 'bg-terracotta'
                       }`}
                       style={{ height: `${pct}%` }}
                     />
-                    <span className="text-xs font-semibold text-ink-muted">{d.day}</span>
+                    <span
+                      className={`text-xs text-center leading-tight ${
+                        isToday ? 'font-bold text-brand-600' : 'font-semibold text-ink-muted'
+                      }`}
+                    >
+                      {isToday ? 'Today' : d.day}
+                      <span className="block text-[11px] font-medium whitespace-nowrap">
+                        {formatShortDate(d.date)}
+                      </span>
+                    </span>
                   </div>
                 );
               })}
             </div>
+            <p className="text-xs text-ink-muted mt-5 pt-4 border-t border-neutral-100">
+              This week: <strong className="text-ink">{formatLKR(revenue.total)}</strong>
+              {changeLabel} + other weeks:{' '}
+              <strong className="text-ink">{formatLKR(totalRevenue - revenue.total)}</strong> = Total
+              Revenue: <strong className="text-ink">{formatLKR(totalRevenue)}</strong>
+            </p>
           </div>
         </div>
 

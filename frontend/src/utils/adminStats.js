@@ -19,7 +19,10 @@ export function getWeeklyRevenue(bookings, today) {
   const monday = addDays(today, -weekday);
   const amountOn = (date) => getTotalRevenue(bookings.filter((b) => b.date === date));
 
-  const days = DAYS.map((day, i) => ({ day, amount: amountOn(addDays(monday, i)) }));
+  const days = DAYS.map((day, i) => {
+    const date = addDays(monday, i);
+    return { day, date, amount: amountOn(date) };
+  });
   const total = days.reduce((sum, d) => sum + d.amount, 0);
   const lastWeek = DAYS.reduce((sum, _, i) => sum + amountOn(addDays(monday, i - 7)), 0);
   const change = lastWeek > 0 ? Math.round(((total - lastWeek) / lastWeek) * 1000) / 10 : null;
