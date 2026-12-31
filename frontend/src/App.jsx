@@ -49,7 +49,8 @@ export default function App() {
     <>
       {renderPage()}
       <ToastContainer />
-      <ServiceIntro />
+      {/* Only on the login and register page, never on the dashboards */}
+      {!starting && !currentUser && <ServiceIntro />}
     </>
   );
 }

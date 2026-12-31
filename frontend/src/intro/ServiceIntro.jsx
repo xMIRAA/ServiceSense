@@ -1,12 +1,15 @@
 import React, { useEffect, useRef } from 'react';
 
-// A small 3D car service story that crosses the bottom of the page once each
-// time the website is opened or refreshed. It is only decoration: clicks go
-// through it, and if anything goes wrong the website works without it.
+// A small 3D car service story that crosses the bottom of the login page once
+// each time the website is opened or refreshed. It is only decoration: clicks
+// go through it, and if anything goes wrong the website works without it.
+let played = false; // signing out does not play it a second time
+
 export default function ServiceIntro() {
   const host = useRef(null);
 
   useEffect(() => {
+    if (played) return undefined;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
     if (navigator.connection?.saveData) return undefined;
 
@@ -17,7 +20,9 @@ export default function ServiceIntro() {
     const start = async () => {
       try {
         const { playServiceStop } = await import('./serviceStop');
-        if (!stopped) stopScene = playServiceStop(host.current);
+        if (stopped) return;
+        played = true;
+        stopScene = playServiceStop(host.current);
       } catch (err) {
         console.warn('The opening animation was skipped:', err?.message);
       }
