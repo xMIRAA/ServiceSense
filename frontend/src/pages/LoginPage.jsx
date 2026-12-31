@@ -3,13 +3,14 @@ import { ShieldCheck, Star, AlertCircle, ArrowRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import BrandLogo from '../components/BrandLogo';
 import Modal from '../components/Modal';
+import PasswordInput from '../components/PasswordInput';
 
 export default function LoginPage() {
   const { login, register } = useApp();
   const [tab, setTab] = useState('login');
 
   // Login state — zero role selection anywhere
-  const [identifier, setIdentifier] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -34,7 +35,7 @@ export default function LoginPage() {
     }
   };
   const handleLoginSubmit = (e) =>
-    submit(e, () => login({ email: identifier, password, rememberMe }));
+    submit(e, () => login({ email, password, rememberMe }));
   const handleRegisterSubmit = (e) =>
     submit(e, () => register({ name: regName, email: regEmail, password: regPassword }));
 
@@ -145,14 +146,14 @@ export default function LoginPage() {
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <label htmlFor="login-email" className="block text-xs font-semibold text-ink mb-1.5">
-                  Email / Username
+                  Email
                 </label>
                 <input
                   id="login-email"
-                  type="text"
+                  type="email"
                   required
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   placeholder="Enter your email"
                   autoComplete="username"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm text-ink placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition"
@@ -166,15 +167,12 @@ export default function LoginPage() {
                 >
                   Password
                 </label>
-                <input
+                <PasswordInput
                   id="login-password"
-                  type="password"
-                  required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter password"
                   autoComplete="current-password"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm text-ink placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition"
                 />
               </div>
 
@@ -246,15 +244,13 @@ export default function LoginPage() {
                 >
                   Password
                 </label>
-                <input
+                <PasswordInput
                   id="reg-password"
-                  type="password"
-                  required
                   minLength={8}
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
                   placeholder="Minimum 8 characters"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                  autoComplete="new-password"
                 />
               </div>
 
