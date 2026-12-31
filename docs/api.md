@@ -181,4 +181,5 @@ Errors: `400` invalid car ID; `401` authentication required; `403` forbidden; `4
 ## Notifications and staff
 
 - `GET /notifications`: your latest 20. `POST /notifications/read`: marks all as read (`204`).
-- `GET /technicians` (admin): `[{ "id", "name" }]`.
+- `GET /technicians` (admin): `[{ "id", "name", "email" }]`.
+- `POST /technicians` (admin): `{ "name", "email", "password" }` makes a technician account. Same answer and errors as register, and `403` if you are not the admin.

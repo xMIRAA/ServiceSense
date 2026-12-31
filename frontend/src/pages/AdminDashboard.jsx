@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, Wrench, Wallet, ShieldCheck, ClipboardCheck } from 'lucide-react';
+import { Calendar, Wrench, Wallet, ShieldCheck, ClipboardCheck, UserPlus } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import AppShell from '../components/AppShell';
 import StatusBadge from '../components/StatusBadge';
 import Modal from '../components/Modal';
+import TechniciansModal from '../components/TechniciansModal';
 import { BOOKING_STATUSES, SERVICE_BAYS, TIME_SLOTS } from '../data/seedData';
 import { formatLKR, getToday } from '../utils/formatters';
 import { getBayLoad, getWeeklyRevenue } from '../utils/adminStats';
@@ -11,6 +12,7 @@ import { getBayLoad, getWeeklyRevenue } from '../utils/adminStats';
 export default function AdminDashboard() {
   const { data, pendingQACount, changeBooking } = useApp();
   const [qaDrawerOpen, setQaDrawerOpen] = useState(false);
+  const [techniciansOpen, setTechniciansOpen] = useState(false);
 
   const statusCounts = useMemo(() => {
     const counts = {
@@ -120,14 +122,24 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setQaDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-100 hover:bg-brand-200 text-brand-700 text-xs font-semibold transition"
-          >
-            <ClipboardCheck className="w-4 h-4" />
-            Open QA Queue ({pendingQACount})
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setTechniciansOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold transition"
+            >
+              <UserPlus className="w-4 h-4" />
+              Add Technician
+            </button>
+            <button
+              type="button"
+              onClick={() => setQaDrawerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-100 hover:bg-brand-200 text-brand-700 text-xs font-semibold transition"
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              Open QA Queue ({pendingQACount})
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -277,6 +289,8 @@ export default function AdminDashboard() {
           </div>
         </div>
       </div>
+
+      <TechniciansModal open={techniciansOpen} onClose={() => setTechniciansOpen(false)} />
 
       {/* QA Queue Overview Modal (keeps Admin inside Admin Portal) */}
       <Modal

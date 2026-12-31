@@ -137,6 +137,29 @@ test('only staff can change a booking, and only the parts of their job', async (
   assert.equal((await call('ann', 'GET', '/technicians')).status, 403);
 });
 
+test('only the admin can add a technician, and nobody can choose their own role', async () => {
+  const login = { email: `new-tech-${id}@example.com`, password: 'first-password' };
+  const details = { name: 'New Tech', ...login };
+  assert.equal((await call(null, 'POST', '/technicians', details)).status, 401);
+  assert.equal((await call('ann', 'POST', '/technicians', details)).status, 403);
+  assert.equal((await call('tina', 'POST', '/technicians', details)).status, 403);
+  assert.equal((await call('adam', 'POST', '/technicians', { ...details, password: 'short' })).status, 400);
+
+  const added = await call('adam', 'POST', '/technicians', { ...details, role: 'admin' });
+  assert.equal(added.status, 201);
+  assert.equal(added.body.user.role, 'technician');
+  assert.equal(added.body.user.password_hash, undefined);
+  assert.equal((await call('adam', 'POST', '/technicians', details)).status, 409);
+  assert.equal((await call(null, 'POST', '/auth/login', login)).body.user.role, 'technician');
+  assert.ok((await call('adam', 'GET', '/technicians')).body.some((t) => t.email === login.email));
+
+  for (const role of ['technician', 'admin']) {
+    const signup = await call(null, 'POST', '/auth/register', { name: 'Sneaky', email: `sneaky-${role}-${id}@example.com`, password: 'long-password', role });
+    assert.equal(signup.body.user.role, 'customer');
+  }
+  await pool.query('DELETE FROM users WHERE email = $1', [login.email]); // so it gets no jobs in later tests
+});
+
 test('a job goes from start to release, with its checks', async () => {
   const change = (body) => call('tina', 'PATCH', `/bookings/${booking.id}`, body);
   assert.equal((await change({ status: 'In Progress' })).body.status, 'In Progress');

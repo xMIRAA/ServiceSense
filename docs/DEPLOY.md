@@ -38,11 +38,14 @@ After a change, run `npm run deploy` again. The keys stay saved.
 
 ## 4. Make staff accounts
 
-Everyone who signs up is a customer. To make someone staff, let them sign up first, then run this in the Supabase SQL Editor:
+Everyone who signs up is a customer.
+
+**Technicians:** the admin opens the Admin Dashboard, clicks **Add Technician**, and gives the technician the email and password.
+
+**The first admin:** let the person sign up, then run this in the Supabase SQL Editor:
 
 ```sql
-UPDATE users SET role = 'technician' WHERE email = 'person@example.com';
-UPDATE users SET role = 'admin'      WHERE email = 'another@example.com';
+UPDATE users SET role = 'admin' WHERE email = 'person@example.com';
 ```
 
-They must log out and log in again. New bookings go to the technician with the fewest open jobs.
+The admin must log out and log in again. New bookings go to the technician with the fewest open jobs.
