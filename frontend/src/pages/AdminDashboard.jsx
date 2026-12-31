@@ -34,7 +34,6 @@ export default function AdminDashboard() {
     data.bookings.filter((b) => ['In Progress', 'QA Review'].includes(b.status)).map((b) => b.bay)
   ).size;
   const revenue = getWeeklyRevenue(data.bookings, today);
-  const allRevenue = getTotalRevenue(data.bookings);
   const maxRevenue = Math.max(...revenue.days.map((d) => d.amount), 1);
   const changeLabel =
     revenue.change === null
@@ -49,7 +48,7 @@ export default function AdminDashboard() {
       subtitle="Expert_Engines Fleet, Bay & Booking Operations"
     >
       {/* Admin KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold text-ink-muted">Total Bookings</span>
@@ -82,6 +81,19 @@ export default function AdminDashboard() {
 
         <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
           <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-semibold text-ink-muted">Total Revenue</span>
+            <span className="w-9 h-9 rounded-xl bg-[#EAF7F0] text-[#147048] flex items-center justify-center">
+              <Wallet className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="font-display text-2xl font-extrabold text-ink font-mono">
+            {formatLKR(getTotalRevenue(data.bookings))}
+          </div>
+          <div className="text-xs text-ink-muted font-medium mt-1">This week: {formatLKR(revenue.total)}</div>
+        </div>
+
+        <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
+          <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold text-ink-muted">Vehicles in QA Review</span>
             <span className="w-9 h-9 rounded-xl bg-[#F3E8FF] text-[#7C3AED] flex items-center justify-center">
               <ShieldCheck className="w-4 h-4" />
@@ -93,35 +105,6 @@ export default function AdminDashboard() {
           >
             {pendingQACount > 0 ? 'Needs technician QA sign-off' : 'No vehicle is at the QA step now'}
           </div>
-        </div>
-      </div>
-
-      {/* All bookings, without cancelled ones */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-        <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold text-ink-muted">Total Revenue</span>
-            <span className="w-9 h-9 rounded-xl bg-[#EAF7F0] text-[#147048] flex items-center justify-center">
-              <Wallet className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="font-display text-2xl font-extrabold text-ink font-mono">
-            {formatLKR(allRevenue.beforeVat)}
-          </div>
-          <div className="text-xs text-ink-muted font-medium mt-1">This week: {formatLKR(revenue.total)}</div>
-        </div>
-
-        <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-card">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold text-ink-muted">Total Revenue with VAT</span>
-            <span className="w-9 h-9 rounded-xl bg-[#EAF7F0] text-[#147048] flex items-center justify-center">
-              <Wallet className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="font-display text-2xl font-extrabold text-ink font-mono">
-            {formatLKR(allRevenue.withVat)}
-          </div>
-          <div className="text-xs text-ink-muted font-medium mt-1">This week: {formatLKR(revenue.totalWithVat)}</div>
         </div>
       </div>
 
