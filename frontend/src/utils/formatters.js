@@ -23,6 +23,15 @@ export function getToday(addDays = 0) {
   return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Colombo' });
 }
 
+/** '2027-01-01' -> '1 Jan' */
+export function formatShortDate(date) {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+}
+
 export function getRelativeDaysLabel(dateStr) {
   const today = new Date(`${getToday()}T00:00:00`);
   const target = new Date(`${dateStr}T00:00:00`);
