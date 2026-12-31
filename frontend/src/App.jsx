@@ -8,6 +8,7 @@ import PaymentReceiptPage from './pages/PaymentReceiptPage';
 import AdminDashboard from './pages/AdminDashboard';
 import TechnicianDashboard from './pages/TechnicianDashboard';
 import ToastContainer from './components/ToastContainer';
+import ServiceIntro from './intro/ServiceIntro';
 
 export default function App() {
   const { currentUser, activeRoute, starting } = useApp();
@@ -48,6 +49,8 @@ export default function App() {
     <>
       {renderPage()}
       <ToastContainer />
+      {/* Only on the login and register page, never on the dashboards */}
+      {!starting && !currentUser && <ServiceIntro />}
     </>
   );
 }
