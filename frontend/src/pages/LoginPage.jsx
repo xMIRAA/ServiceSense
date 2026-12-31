@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import BrandLogo from '../components/BrandLogo';
 import Modal from '../components/Modal';
 import PasswordInput from '../components/PasswordInput';
+import ServiceIntro from '../intro/ServiceIntro';
 
 export default function LoginPage() {
   const { login, register } = useApp();
@@ -90,7 +91,8 @@ export default function LoginPage() {
       </section>
 
       {/* Right Panel — Unified Single Login Form (NO Role Dropdown) */}
-      <section className="lg:col-span-5 flex items-center justify-center px-6 py-12 bg-white">
+      <section className="relative lg:col-span-5 flex items-center justify-center px-6 pt-[88px] pb-12 lg:pt-12 bg-white">
+        <ServiceIntro />
         <div className="w-full max-w-[430px]">
           <div className="mb-6">
             <h2 className="text-2xl font-extrabold text-ink">
